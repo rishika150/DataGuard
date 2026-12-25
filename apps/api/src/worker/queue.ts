@@ -99,7 +99,7 @@ export class RunQueue {
           action: 'RUN_SCHEDULED',
           entityType: 'RUN',
           entityId: run.id,
-          summary: `Scheduled run queued for ${frozen.config.batchCode}${skipped ? `; ${skipped} missed slot(s) skipped` : ''}`,
+          summary: `Scheduled run queued for ${frozen.config.batchCode}${skipped ? `; ${skipped} missed ${skipped === 1 ? 'slot' : 'slots'} skipped` : ''}`,
         });
         return true;
       } catch (e) {
@@ -207,7 +207,7 @@ export class RunQueue {
         action: 'RUN_COMPLETED',
         entityType: 'RUN',
         entityId: run.id,
-        summary: `Run completed with outcome ${outcome}; ${incidents} incident(s) opened`,
+        summary: `Run completed with outcome ${outcome}; ${incidents} ${incidents === 1 ? 'incident' : 'incidents'} opened`,
       });
       return outcome;
     });

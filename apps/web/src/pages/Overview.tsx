@@ -9,9 +9,9 @@ import { Icon } from '../components/icons';
 import { RowBalanceView } from '../components/RowBalance';
 import { RunTable } from '../components/RunTable';
 import { Badge, DemoTag, Empty, ErrorNote, IncidentRow, Load, MoreLink, PageHead, Panel, Skeleton, Stats, Table } from '../components/ui';
-import { type Banner, bannerFor, bySeriousness, findingLine, findingTitle } from '../lib/findings';
+import { type Banner, bannerFor, bySeriousness, findingLine, findingTitle, incidentFinding, summaryText } from '../lib/findings';
 import { affectedOrders, amountAgreement, keyCoverage, percent, type Ratio, rowBalance } from '../lib/reconciliation';
-import { type Side, useWorkspace } from '../workspace';
+import { useWorkspace } from '../workspace';
 
 const SHOWN_INCIDENTS = 4;
 
@@ -21,7 +21,7 @@ function Hero({ banner, dataset, run }: { banner: Banner; dataset: string; run: 
       <DatabaseArt />
       <p className="over">
         <i className="flag" />
-        {dataset} <span aria-hidden="true">/</span> {run ? 'Latest run' : 'No runs'}
+        {dataset} <span aria-hidden="true">/</span> {run ? `${run.batchCode} · Latest run` : 'No runs'}
       </p>
       <h2>
         <b>{banner.strong}</b> {banner.rest}
@@ -44,7 +44,7 @@ function figures(d: DashboardDto, run: RunDetailDto | null) {
   const none = run ? 'Not established in this run' : 'No completed run';
   return [
     {
-      icon: 'alert' as const, label: 'Active incidents', value: num(d.incidents.active), testId: 'active-incidents',
+      icon: 'alert' as const, label: 'Active incidents · all runs', value: num(d.incidents.active), testId: 'active-incidents',
       note: d.incidents.bySeverity.map((s) => `${num(s.count)} ${label(s.severity).toLowerCase()}`).join(' · ') || 'None open or acknowledged',
     },
     {
@@ -62,22 +62,22 @@ function figures(d: DashboardDto, run: RunDetailDto | null) {
   ];
 }
 
-/** Incidents of the displayed run are described by their findings, others by their recorded title. */
-function IncidentList({ incidents, run, side }: { incidents: IncidentDto[]; run: RunDetailDto | null; side: Side }) {
-  const resultOf = (i: IncidentDto) => (i.runId === run?.id ? run.results.find((r) => r.id === i.checkResultId) : undefined);
+/** Newest run first. Every line names its batch, because an incident may come from an older run than the headline. */
+function IncidentList({ incidents }: { incidents: IncidentDto[] }) {
+  const { sides } = useWorkspace();
   const newest = [...new Set(incidents.map((i) => i.runId))];
   const sorted = newest.flatMap((runId) => bySeriousness(incidents.filter((i) => i.runId === runId).map((i) => ({ i, status: 'FAIL' as const, severity: i.severity, code: i.checkCode }))));
   return (
     <ul className="rows">
       {sorted.slice(0, SHOWN_INCIDENTS).map(({ i }) => {
-        const result = resultOf(i);
+        const [finding, side] = [incidentFinding(i), sides(i.datasetId)];
         return (
           <IncidentRow
             key={i.id}
             to={`/incidents/${i.id}`}
             severity={i.severity}
-            title={result ? findingTitle(result, side) : i.title}
-            detail={result ? findingLine(result, side) : `${i.batchCode}, opened ${shortTime(i.createdAt)} UTC`}
+            title={findingTitle(finding, side)}
+            detail={`${findingLine(finding, side)} · ${i.batchCode}`}
           />
         );
       })}
@@ -102,7 +102,7 @@ function Dashboard({ d }: { d: DashboardDto }) {
     <>
       <PageHead title="Overview">
         <DemoTag show={latest?.demo ?? false}>Synthetic demo</DemoTag>
-        {latest && day(latest.completedAt ?? latest.createdAt)}
+        {latest && `${day(latest.completedAt ?? latest.createdAt)} UTC`}
       </PageHead>
       {detail.error && <ErrorNote error={detail.error} retry={detail.reload} />}
       {waiting ? (
@@ -118,14 +118,14 @@ function Dashboard({ d }: { d: DashboardDto }) {
         </Panel>
         <Panel title="Open incidents" aside={<MoreLink to="/incidents">View all</MoreLink>}>
           <Load from={open}>
-            {(page) => (page.items.length ? <IncidentList incidents={page.items} run={run} side={side} /> : <Empty>{d.incidents.acknowledged ? 'Every active incident has been acknowledged.' : 'No incident is open.'}</Empty>)}
+            {(page) => (page.items.length ? <IncidentList incidents={page.items} /> : <Empty>{d.incidents.acknowledged ? 'Every active incident has been acknowledged.' : 'No incident is open.'}</Empty>)}
           </Load>
         </Panel>
       </div>
       <Panel title="Recent runs" aside={<MoreLink to="/runs">View all</MoreLink>}>
         {d.recentRuns.length ? <RunTable runs={d.recentRuns.slice(0, 5)} /> : <Empty>No run has been requested.</Empty>}
       </Panel>
-      {d.latestByBatch.length > 0 && <BatchDetails d={d} side={side} />}
+      {d.latestByBatch.length > 0 && <BatchDetails d={d} />}
       {completed?.completedAt && (
         <p className="footnote">
           Latest completed run · {clock(completed.completedAt)} UTC.{orders ? ` ${num(orders)} distinct orders are affected, each counted once.` : ''}
@@ -135,7 +135,8 @@ function Dashboard({ d }: { d: DashboardDto }) {
   );
 }
 
-function BatchDetails({ d, side }: { d: DashboardDto; side: Side }) {
+function BatchDetails({ d }: { d: DashboardDto }) {
+  const { sides } = useWorkspace();
   return (
     <section className="panel" aria-label="Batch details">
       <details className="disclosure">
@@ -159,15 +160,15 @@ function BatchDetails({ d, side }: { d: DashboardDto; side: Side }) {
       </details>
       <details className="disclosure">
         <summary>Freshness</summary>
-        <Table caption="Freshness" head={['Batch', 'Source', 'Status', 'Finding', 'Measured as of']}>
-          {d.freshness.map((f) => (
+        <Table caption="Freshness" head={['Batch', 'Source', 'Status', 'Finding', 'Reference time']}>
+          {d.freshness.map((f) => ({ f, side: sides(f.datasetId) })).map(({ f, side }) => (
             <tr key={`${f.runId}-${f.scope}`}>
               <td>{f.batchCode}</td>
               <td>{f.scope === 'REFERENCE' ? side.reference : side.downstream}</td>
               <td>
                 <Badge value={f.status} />
               </td>
-              <td>{f.summary}</td>
+              <td>{summaryText({ ...f, code: 'FRESHNESS' }, side)}</td>
               <td>{utc(f.asOf)}</td>
             </tr>
           ))}

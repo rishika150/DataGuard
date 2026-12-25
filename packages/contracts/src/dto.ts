@@ -1,4 +1,6 @@
 import type {
+  AiMode,
+  AiOutcome,
   AuditEntityType,
   CheckCode,
   CheckScope,
@@ -161,9 +163,15 @@ export interface IncidentDto {
   checkResultId: string;
   checkCode: CheckCode;
   scope: CheckScope;
+  datasetId: string;
+  batchId: string;
   batchCode: string;
   demo: boolean;
+  /** The summary recorded when the incident was opened. */
   title: string;
+  checkStatus: CheckStatus;
+  /** Counts of the failed check, for wording the finding. */
+  metrics: Record<string, MetricValue>;
   severity: Severity;
   status: IncidentStatus;
   createdAt: string;
@@ -200,6 +208,10 @@ export interface InvestigationDto {
   state: InvestigationState;
   plan: InvestigationPlan;
   rationale: string;
+  /** Null for proposals made before this was recorded. */
+  aiOutcome: AiOutcome | null;
+  /** Why no model proposal was used, as a fixed code. */
+  aiCode: string | null;
   evidenceRefs: string[];
   provider: string | null;
   model: string | null;
@@ -210,8 +222,9 @@ export interface InvestigationDto {
   result: InvestigationResult | null;
 }
 export interface AiStatus {
-  mode: 'off';
-  available: false;
+  mode: AiMode;
+  /** True when a provider is configured. It does not mean that a call has succeeded. */
+  available: boolean;
   message: string;
 }
 export interface CreateInvestigationResponse {
@@ -252,15 +265,20 @@ export interface DashboardDto {
   incidents: { active: number; open: number; acknowledged: number; bySeverity: { severity: Severity; count: number }[] };
   recentRuns: RunDto[];
   freshness: {
+    datasetId: string;
+    batchId: string;
     batchCode: string;
     scope: CheckScope;
     status: CheckStatus;
     summary: string;
+    metrics: Record<string, MetricValue>;
     runId: string;
     asOf: string | null;
   }[];
   /** Latest completed run per batch. */
   latestByBatch: {
+    datasetId: string;
+    batchId: string;
     batchCode: string;
     demo: boolean;
     runId: string;

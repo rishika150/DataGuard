@@ -1,5 +1,5 @@
-import type { CheckCode, CheckStatus, RunDetailDto, RunDto, Severity } from '@dataguard/contracts';
-import { affectedOrders, count, find, type Result, reviewStatement, signed } from './reconciliation';
+import type { CheckCode, CheckStatus, DashboardDto, IncidentDto, InvestigationDto, RunDetailDto, RunDto, Severity } from '@dataguard/contracts';
+import { affectedOrders, count, type Counted, find, type Result, reviewStatement, signed } from './reconciliation';
 
 /** Engine names used in sentences and column headings. */
 export interface SideNames {
@@ -8,19 +8,53 @@ export interface SideNames {
 }
 const n = (v: number) => v.toLocaleString('en-US');
 const plural = (v: number, one: string, many = `${one}s`) => `${n(v)} ${v === 1 ? one : many}`;
-const sideOf = (r: Result, names: SideNames) => (r.scope === 'REFERENCE' ? names.reference : r.scope === 'DOWNSTREAM' ? names.downstream : null);
+const sideOf = (r: Pick<Result, 'scope'>, names: SideNames) => (r.scope === 'REFERENCE' ? names.reference : r.scope === 'DOWNSTREAM' ? names.downstream : null);
 
 const CHECK_TITLES: Record<CheckCode, string> = {
   CONNECTIVITY: 'Connectivity', SCHEMA_CONTRACT: 'Schema contract', FRESHNESS: 'Freshness', FIELD_VALIDITY: 'Field validity',
   DUPLICATE_KEYS: 'Duplicate keys', ROW_COUNT: 'Row count', KEY_COVERAGE: 'Key coverage', AMOUNT_MATCH: 'Amount match',
 };
 export function checkName(r: Pick<Result, 'code' | 'scope'>, names: SideNames): string {
-  const side = sideOf(r as Result, names);
+  const side = sideOf(r, names);
   return CHECK_TITLES[r.code] + (side ? ` · ${side}` : '');
 }
 
+/** The parts of a result that words are built from. Incident lists carry these without the evidence. */
+export type Finding = Counted & Pick<Result, 'scope' | 'summary'>;
+export const incidentFinding = (i: Pick<IncidentDto, 'checkCode' | 'scope' | 'checkStatus' | 'title' | 'metrics'>): Finding => ({
+  code: i.checkCode, scope: i.scope, status: i.checkStatus, summary: i.title, metrics: i.metrics,
+});
+
+/** The recorded sentence. Older records wrote "3 row(s)"; only the wording changes, never a figure. */
+export function summaryText(r: Finding, names: SideNames): string {
+  const hours = r.metrics.maxAgeHours;
+  if (r.code === 'FRESHNESS' && r.status === 'PASS' && typeof hours === 'number') {
+    return `${sideOf(r, names)} was updated within ${plural(hours, 'hour')} of the reference time`;
+  }
+  return r.summary.replace(/([\d,]+)((?: [a-z]+)+)\(s\)/g, (_, figure: string, words: string) => figure + words + (figure === '1' ? '' : 's'));
+}
+
+/** The latest completed run of another batch in the same dataset. */
+export const otherBatch = (latest: DashboardDto['latestByBatch'], run: Pick<RunDto, 'datasetId' | 'batchId'>) =>
+  latest.find((b) => b.datasetId === run.datasetId && b.batchId !== run.batchId);
+
+/** Where a proposal came from, including why a configured model was not used. */
+export function originText(v: Pick<InvestigationDto, 'origin' | 'model' | 'aiOutcome'>): string {
+  if (v.origin === 'AI') return `AI proposal, ${v.model}`;
+  switch (v.aiOutcome) {
+    case 'UNAVAILABLE':
+      return 'Deterministic, AI unavailable';
+    case 'REJECTED':
+      return 'Deterministic, AI answer rejected';
+    case 'LIMITED':
+      return 'Deterministic, AI limit reached';
+    default:
+      return 'Deterministic, no AI';
+  }
+}
+
 /** A failed check named by what it found. Any other status keeps the check's own name. */
-export function findingTitle(r: Result, names: SideNames): string {
+export function findingTitle(r: Finding, names: SideNames): string {
   if (r.status !== 'FAIL') return checkName(r, names);
   switch (r.code) {
     case 'KEY_COVERAGE': {
@@ -38,7 +72,7 @@ export function findingTitle(r: Result, names: SideNames): string {
 }
 
 /** One short line for lists. Falls back to the recorded summary whenever a figure is missing. */
-export function findingLine(r: Result, names: SideNames): string {
+export function findingLine(r: Finding, names: SideNames): string {
   const m = (key: string) => count(r, key);
   if (r.status === 'FAIL') {
     if (r.code === 'KEY_COVERAGE') {
@@ -55,17 +89,19 @@ export function findingLine(r: Result, names: SideNames): string {
     if (r.code === 'DUPLICATE_KEYS' && groups !== null && excess !== null) return `${plural(groups, 'ID')} with ${plural(excess, 'excess row')}`;
     const [reference, downstream] = [m('referenceRows'), m('downstreamRows')];
     if (r.code === 'ROW_COUNT' && reference !== null && downstream !== null) return `${n(downstream)} rows received, ${n(reference)} in the reference`;
+    const invalid = r.metrics.invalidRows;
+    if (r.code === 'FIELD_VALIDITY' && typeof invalid === 'number') return `${plural(invalid, 'invalid row')} in ${sideOf(r, names)}`;
   }
-  return r.summary;
+  return summaryText(r, names);
 }
 
 /** The explanation above the evidence, built only from this result. */
 export function findingText(r: Result, names: SideNames): string {
-  if (r.status !== 'FAIL') return `${r.summary}.`;
+  if (r.status !== 'FAIL') return `${summaryText(r, names)}.`;
   const m = (key: string) => count(r, key);
   if (r.code === 'KEY_COVERAGE') {
     const [missing, extra] = [m('missing'), m('extra')];
-    if (missing === null || extra === null) return `${r.summary}.`;
+    if (missing === null || extra === null) return `${summaryText(r, names)}.`;
     const part = (v: number, where: string) => `${v === 0 ? 'No' : n(v)} order ${v === 1 ? 'ID appears' : 'IDs appear'} in ${where} only.`;
     return `${part(missing, names.reference)} ${part(extra, names.downstream)}`;
   }
@@ -81,7 +117,7 @@ export function findingText(r: Result, names: SideNames): string {
     ].filter(Boolean).join(' ');
   }
   if (r.code === 'DUPLICATE_KEYS') return `${findingLine(r, names)} in ${sideOf(r, names)}. Their amounts are not compared, because it is unclear which row is right.`;
-  return `${r.summary}.`;
+  return `${summaryText(r, names)}.`;
 }
 
 const STATUS_ORDER: CheckStatus[] = ['ERROR', 'FAIL', 'WARN', 'INCONCLUSIVE', 'PASS'];
@@ -145,6 +181,7 @@ export function bannerFor(latest: RunDto | null, results: RunDetailDto['results'
   }
   const total = results.length;
   const having = (s: CheckStatus) => results.filter((r) => r.status === s);
+  const firstSummary = (s: CheckStatus) => having(s).slice(0, 1).map((r) => summaryText(r, names)).join('');
   if (total === 0) return { tone: 'warn', strong: 'Run completed', rest: 'without results', text: `No check results are available for ${batch}.`, action: 'Review the run' };
   const down = having('ERROR').filter((r) => r.code === 'CONNECTIVITY');
   const inconclusive = having('INCONCLUSIVE').length;
@@ -154,17 +191,17 @@ export function bannerFor(latest: RunDto | null, results: RunDetailDto['results'
     return { tone: 'bad', strong: sources, rest: `${down.length === 1 ? 'was' : 'were'} unavailable`, text: `The data could not be compared. ${undecided}`.trim(), action: 'Review latest run' };
   }
   if (having('ERROR').length) {
-    return { tone: 'bad', strong: plural(having('ERROR').length, 'check'), rest: 'could not run', text: `${having('ERROR')[0]?.summary}. ${undecided}`.trim(), action: 'Review latest run' };
+    return { tone: 'bad', strong: plural(having('ERROR').length, 'check'), rest: 'could not run', text: `${firstSummary('ERROR')}. ${undecided}`.trim(), action: 'Review latest run' };
   }
   if (having('FAIL').length) {
     const [, strong = '', rest = ''] = /^(\S+ \S+) (.*)$/.exec(reviewStatement(results)) ?? [];
-    return { tone: 'bad', strong, rest, text: [breakdown(results) || `${having('FAIL')[0]?.summary}.`, undecided].filter(Boolean).join(' '), action: 'Review latest run' };
+    return { tone: 'bad', strong, rest, text: [breakdown(results) || `${firstSummary('FAIL')}.`, undecided].filter(Boolean).join(' '), action: 'Review latest run' };
   }
   if (inconclusive) {
-    return { tone: 'warn', strong: plural(inconclusive, 'check'), rest: inconclusive === 1 ? 'was inconclusive' : 'were inconclusive', text: `${having('INCONCLUSIVE')[0]?.summary}.`, action: 'Review latest run' };
+    return { tone: 'warn', strong: plural(inconclusive, 'check'), rest: inconclusive === 1 ? 'was inconclusive' : 'were inconclusive', text: `${firstSummary('INCONCLUSIVE')}.`, action: 'Review latest run' };
   }
   if (having('WARN').length) {
-    return { tone: 'warn', strong: plural(having('WARN').length, 'warning'), rest: 'to review', text: `${having('WARN')[0]?.summary}.`, action: 'Review latest run' };
+    return { tone: 'warn', strong: plural(having('WARN').length, 'warning'), rest: 'to review', text: `${firstSummary('WARN')}.`, action: 'Review latest run' };
   }
   return { tone: 'good', strong: `All ${n(total)} checks`, rest: 'passed', text: healthyText(results, batch), action: 'View latest run' };
 }

@@ -2,7 +2,7 @@ import type { RunDetailDto, RunDto } from '@dataguard/contracts';
 import { evaluate } from '../../apps/api/src/checks/rules';
 import { downstreamRows, type OrderRow, referenceRows } from '../../apps/api/src/setup/fixtures';
 import { AFFECTED_BATCH, HEALTHY_BATCH } from '../../apps/api/src/sources/catalog';
-import { bannerFor, bySeriousness, findingLine, findingText, findingTitle } from '../../apps/web/src/lib/findings';
+import { bannerFor, bySeriousness, findingLine, findingText, findingTitle, incidentFinding, originText, otherBatch, summaryText } from '../../apps/web/src/lib/findings';
 import { find, type Result, rowBalance } from '../../apps/web/src/lib/reconciliation';
 import { waterfall, wrapLabel } from '../../apps/web/src/lib/waterfall';
 import { context, down, type RowSpec, side } from '../support/rows';
@@ -81,6 +81,43 @@ describe('findings', () => {
   test('missing and unexpected orders are both named', () => {
     const r = only(evaluated(ids('A', 'B'), ids('B', 'C')), null, 'KEY_COVERAGE');
     expect([findingTitle(r, names), findingLine(r, names)]).toEqual(['Missing and unexpected orders', '1 ID absent from MongoDB, 1 ID absent from PostgreSQL']);
+  });
+});
+
+describe('wording from recorded fields', () => {
+  test('incidents are described without their evidence', () => {
+    const r = find(affected, 'KEY_COVERAGE')!;
+    const f = incidentFinding({ checkCode: r.code, scope: r.scope, checkStatus: r.status, title: r.summary, metrics: r.metrics });
+    expect([findingTitle(f, names), findingLine(f, names)]).toEqual(['Missing orders', '30 IDs absent from MongoDB']);
+  });
+  test('summaries written by older versions read naturally and keep their figures', () => {
+    const old = (summary: string) => summaryText({ code: 'DUPLICATE_KEYS', scope: 'DOWNSTREAM', status: 'FAIL', metrics: {}, summary }, names);
+    expect(old('Downstream batch has 5 duplicated key(s) and 1 excess row(s)')).toBe('Downstream batch has 5 duplicated keys and 1 excess row');
+    expect(old('1,001 comparable amounts are equal; 1 key(s) excluded')).toBe('1,001 comparable amounts are equal; 1 key excluded');
+  });
+  test('no rule writes "(s)"', () => {
+    for (const r of [...affected, ...healthy]) expect(r.summary).not.toContain('(s)');
+  });
+  test('the freshness limit is the recorded one', () => {
+    const at = (hours: number) => {
+      const checks = [{ code: 'FRESHNESS' as const, version: 1 }];
+      const [r] = evaluate(context(side('REFERENCE', ids('A')), side('DOWNSTREAM', ids('A')), { freshnessHours: hours }), checks);
+      return summaryText({ ...r!, summary: 'older wording' }, names);
+    };
+    expect(at(24)).toBe('PostgreSQL was updated within 24 hours of the reference time');
+    expect(at(6)).toContain('within 6 hours');
+  });
+  test('another batch is offered only from the same dataset', () => {
+    const latest = [['d2', 'b9'], ['d1', 'b1'], ['d1', 'b2']].map(([datasetId, batchId]) => ({ datasetId, batchId })) as Parameters<typeof otherBatch>[0];
+    expect(otherBatch(latest, { datasetId: 'd1', batchId: 'b1' })).toMatchObject({ datasetId: 'd1', batchId: 'b2' });
+    expect(otherBatch(latest, { datasetId: 'd2', batchId: 'b9' })).toBeUndefined();
+  });
+  test('every way a proposal can come about has its own label', () => {
+    const labels = (['OFF', 'UNAVAILABLE', 'REJECTED', 'LIMITED'] as const).map((aiOutcome) => originText({ origin: 'DETERMINISTIC', model: null, aiOutcome }));
+    labels.push(originText({ origin: 'AI', model: 'test-model', aiOutcome: 'PROPOSED' }));
+    expect(new Set(labels).size).toBe(5);
+    expect(labels.slice(0, 4).every((l) => l.startsWith('Deterministic'))).toBe(true);
+    expect(originText({ origin: 'DETERMINISTIC', model: null, aiOutcome: null })).toBe('Deterministic, no AI');
   });
 });
 

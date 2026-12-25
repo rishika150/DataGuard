@@ -41,7 +41,7 @@ test('affected batch: evidence, incident, investigation, resolution and audit', 
   await investigation.getByRole('button', { name: 'Approve' }).click();
   await investigation.getByRole('button', { name: 'Execute read-only check' }).click();
   await expect(investigation).toContainText('Executed', { timeout: 20_000 });
-  await expect(investigation).toContainText('30 key(s) missing downstream and 0 unexpected');
+  await expect(investigation).toContainText('30 keys missing downstream and 0 unexpected');
   await expect(investigation.getByRole('button')).toHaveCount(0);
 
   await page.getByLabel('Resolution note').fill('Load segment replayed by the feed team');
@@ -152,7 +152,9 @@ test('errors, loading and wrong credentials are visible', async ({ page }) => {
 test('pages fit a phone-width screen', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 800 });
   await signIn(page, 'VIEWER');
-  for (const path of ['/', '/runs', '/incidents', '/audit', '/sources']) {
+  const first = async (list: string) => (await (await page.request.get(`/api/v1/${list}?pageSize=1`)).json()).items[0].id as string;
+  const [run, incident] = [await first('runs'), await first('incidents')];
+  for (const path of ['/', '/runs', `/runs/${run}`, '/incidents', `/incidents/${incident}`, '/audit', '/sources']) {
     await page.goto(path);
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
@@ -183,6 +185,50 @@ test('the overview shows the newest run, healthy then affected', async ({ page }
   await page.getByRole('button', { name: 'Amount mismatches' }).click();
   await expect(check(page, 'AMOUNT_MATCH', 'CROSS_SOURCE')).toBeVisible();
   await expect(check(page, 'KEY_COVERAGE', 'CROSS_SOURCE')).toHaveCount(0);
+});
+
+test('a healthy newest run does not hide the incidents of an older affected run', async ({ page }) => {
+  await signIn(page, 'OPERATOR');
+  await startRun(page, 'demo-affected');
+  await startRun(page, 'demo-healthy');
+  await page.getByRole('link', { name: 'View demo-affected' }).click();
+  await expect(page.getByRole('heading', { name: 'Run of demo-affected' })).toBeVisible();
+  await page.getByRole('link', { name: 'Overview', exact: true }).click();
+  await expect(page.getByTestId('banner')).toContainText('demo-healthy · Latest run');
+  await expect(page.getByTestId('banner')).toContainText('All 13 checks passed');
+  await expect(page.getByText('Active incidents · all runs')).toBeVisible();
+  expect(Number(await page.getByTestId('active-incidents').innerText())).toBeGreaterThanOrEqual(4);
+  const missing = page.getByRole('region', { name: 'Open incidents' }).getByRole('link', { name: /Missing orders/ }).first();
+  await expect(missing).toContainText('30 IDs absent from MongoDB · demo-affected');
+  await expect(page.locator('main')).toContainText(/\d{4} UTC/);
+  await page.getByText('Freshness', { exact: true }).click();
+  await expect(page.getByText('PostgreSQL was updated within 24 hours of the reference time').first()).toBeVisible();
+  await expect(page.locator('main')).not.toContainText('(s)');
+  await missing.click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Missing orders' })).toBeVisible();
+});
+
+test('each way a proposal can come about is labelled', async ({ page }) => {
+  await signIn(page, 'OPERATOR');
+  await startRun(page, 'demo-affected');
+  await check(page, 'KEY_COVERAGE', 'CROSS_SOURCE').getByRole('link', { name: 'open incident' }).click();
+  await page.getByRole('button', { name: 'Propose a diagnostic' }).click();
+  await expect(page.getByTestId('investigation')).toContainText('Deterministic, no AI');
+  // The stack runs with AI off, so the other states are set on a real answer. tests/integration/ai.test.ts produces them.
+  await page.route('**/api/v1/incidents/*/investigations', async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    const [v] = body.items;
+    body.items = ['UNAVAILABLE', 'REJECTED', 'LIMITED', 'PROPOSED'].map((aiOutcome, i) => ({
+      ...v, id: `00000000-0000-4000-8000-00000000000${i}`, aiOutcome, ...(aiOutcome === 'PROPOSED' && { origin: 'AI', provider: 'openai', model: 'test-model', rationale: '<img src=x onerror=alert(1)>' }),
+    }));
+    await route.fulfill({ response, json: body });
+  });
+  await page.reload();
+  await expect(page.getByTestId('investigation').locator('.badge.neutral:last-child')).toHaveText([
+    'Deterministic, AI unavailable', 'Deterministic, AI answer rejected', 'Deterministic, AI limit reached', 'AI proposal, test-model',
+  ]);
+  await expect(page.getByText('<img src=x onerror=alert(1)>')).toBeVisible();
 });
 
 test('the overview never presents an earlier success as the current state', async ({ page }) => {
@@ -228,5 +274,6 @@ test('the theme is remembered and the font is served locally', async ({ page }) 
   expect(await theme()).toBe(chosen);
   expect(await page.evaluate(async () => (await document.fonts.load('14px Inter')).length)).toBe(1);
   expect((await page.request.get('/licenses/inter-OFL.txt')).ok()).toBe(true);
+  expect(await (await page.request.get('/licenses/packages.md')).text()).toContain('react-dom');
   expect(outside).toEqual([]);
 });

@@ -20,7 +20,7 @@ import { ResultList } from '../components/results';
 import { SourceRoute } from '../components/Route';
 import { RunTable } from '../components/RunTable';
 import { Badge, Empty, ErrorNote, Facts, Load, PageHead, Pager, Panel, Select, type Stat, Stats } from '../components/ui';
-import { healthyText } from '../lib/findings';
+import { healthyText, otherBatch } from '../lib/findings';
 import { count, find, rowDeviation, signed } from '../lib/reconciliation';
 import { type Side, useWorkspace } from '../workspace';
 
@@ -107,7 +107,9 @@ export function Runs() {
   const { sides, dashboard } = useWorkspace();
   const [filter, setFilter] = useState<{ state: RunState | ''; outcome: CheckStatus | ''; page: number }>({ state: '', outcome: '', page: 1 });
   const runs = useApi<Page<RunDto>>(`/runs${query(filter)}`, (d) => (d.items.some((r) => live(r.state)) ? 1500 : 15_000));
-  const dataset = runs.data?.items[0]?.datasetId ?? dashboard.data?.recentRuns[0]?.datasetId;
+  // Named only while every listed run compares the same pair of sources.
+  const listed = new Set((runs.data?.items.length ? runs.data.items : (dashboard.data?.recentRuns ?? [])).map((r) => r.datasetId));
+  const [dataset] = listed.size === 1 ? listed : [];
   return (
     <>
       <PageHead title="Runs" />
@@ -184,7 +186,7 @@ function RunView({ r }: { r: RunDetailDto }) {
   const side = sides(r.datasetId);
   const codeByResult = new Map(r.results.map((c) => [c.id, `${c.code}:${c.scope}`]));
   const incidents = Object.fromEntries(r.incidents.map((i) => [codeByResult.get(i.checkResultId) ?? '', i.id]));
-  const other = dashboard.data?.latestByBatch.find((b) => b.batchCode !== r.batchCode);
+  const other = otherBatch(dashboard.data?.latestByBatch ?? [], r);
   const passed = r.results.filter((c) => c.status === 'PASS').length;
   return (
     <>
@@ -199,7 +201,7 @@ function RunView({ r }: { r: RunDetailDto }) {
       >
         {r.state === 'COMPLETED' && other && (
           <Link className="btn" to={`/runs/${other.runId}`}>
-            Compare with {other.batchCode} <span aria-hidden="true">→</span>
+            View {other.batchCode} <span aria-hidden="true">→</span>
           </Link>
         )}
       </PageHead>

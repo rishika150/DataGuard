@@ -21,14 +21,17 @@ export type RowBalance =
   | { kind: 'comparison'; referenceRows: number; downstreamRows: number; net: number; reason: string }
   | { kind: 'unavailable'; reason: string };
 
+/** Enough of a result to read a count from. */
+export type Counted = Pick<Result, 'code' | 'status' | 'metrics'>;
+
 export const find = (results: readonly Result[], code: CheckCode, scope: CheckScope = 'CROSS_SOURCE') =>
   results.find((r) => r.code === code && r.scope === scope);
 
 /** Only PASS and FAIL state exact figures; WARN is never raised by the counting checks. */
-const conclusive = (r: Result | undefined): r is Result => r?.status === 'PASS' || r?.status === 'FAIL';
+const conclusive = <T extends Counted>(r: T | undefined): r is T => r?.status === 'PASS' || r?.status === 'FAIL';
 
 /** A whole-number metric of a conclusive check, otherwise null. */
-export function count(r: Result | undefined, metric: string): number | null {
+export function count(r: Counted | undefined, metric: string): number | null {
   const v = conclusive(r) ? r.metrics[metric] : null;
   return typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : null;
 }

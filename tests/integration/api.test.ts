@@ -290,6 +290,28 @@ describe('investigations in deterministic mode', () => {
   });
 });
 
+test('the dashboard and incidents identify their dataset, so two datasets are never mixed up', async () => {
+  const { rows } = await h.control.query<{ id: string }>(
+    `INSERT INTO datasets (code, display_name, reference_source_id, downstream_source_id, mappings, max_rows, freshness_hours)
+     SELECT 'second', 'Second dataset', reference_source_id, downstream_source_id, mappings, max_rows, 6 FROM datasets WHERE id = $1 RETURNING id`,
+    [h.datasetId],
+  );
+  const second = rows[0]!.id;
+  // The same batch code in both datasets, so only ids tell them apart.
+  const twin = (await h.control.query<{ id: string }>(`INSERT INTO batches (dataset_id, batch_code, as_of) SELECT $1, batch_code, as_of FROM batches WHERE id = $2 RETURNING id`, [second, batch])).rows[0]!.id;
+  const first = await operator.run(h.datasetId, batch);
+  const other = await operator.run(second, twin);
+  await worker.tick();
+  await worker.tick();
+  const d = (await viewer.get('/dashboard').expect(200)).body;
+  const latest = d.latestByBatch.filter((b: { runId: string }) => [first, other].includes(b.runId));
+  expect(latest.map((b: { datasetId: string; batchId: string }) => [b.datasetId, b.batchId]).sort()).toEqual([[h.datasetId, batch], [second, twin]].sort());
+  const fresh = d.freshness.find((f: { runId: string }) => f.runId === other);
+  expect(fresh).toMatchObject({ datasetId: second, batchId: twin, metrics: { maxAgeHours: 6 } });
+  const { items } = (await viewer.get(`/incidents?runId=${other}`).expect(200)).body;
+  expect(items[0]).toMatchObject({ datasetId: second, batchId: twin, checkStatus: 'FAIL', metrics: expect.any(Object) });
+});
+
 describe('health, headers and least privilege', () => {
   test('health endpoints disclose nothing', async () => {
     expect((await http().get('/health/live').expect(200)).body).toEqual({ status: 'ok' });

@@ -19,10 +19,11 @@ import { label, shortTime, utc } from '../components/format';
 import { EvidenceView, ResultList } from '../components/results';
 import { SourceRoute } from '../components/Route';
 import { Badge, DemoTag, Empty, ErrorNote, IncidentRow, Load, PageHead, Pager, Panel, Select } from '../components/ui';
-import { checkName, findingText, findingTitle } from '../lib/findings';
+import { checkName, findingLine, findingText, findingTitle, incidentFinding, originText, summaryText } from '../lib/findings';
 import { type Side, useWorkspace } from '../workspace';
 
 export function Incidents() {
+  const { sides } = useWorkspace();
   const [filter, setFilter] = useState<{ status: IncidentStatus | ''; severity: Severity | ''; page: number }>({
     status: '',
     severity: '',
@@ -64,8 +65,8 @@ export function Incidents() {
                       key={i.id}
                       to={`/incidents/${i.id}`}
                       severity={i.severity}
-                      title={i.title}
-                      detail={`${label(i.checkCode)} · ${i.batchCode}${i.demo ? ' (demo)' : ''}`}
+                      title={findingTitle(incidentFinding(i), sides(i.datasetId))}
+                      detail={`${findingLine(incidentFinding(i), sides(i.datasetId))} · ${i.batchCode}${i.demo ? ' (demo)' : ''}`}
                     >
                       <time dateTime={i.createdAt}>{shortTime(i.createdAt)} UTC</time>
                       <Badge value={i.status} />
@@ -123,7 +124,7 @@ export function IncidentDetail() {
         return (
           <>
             <PageHead
-              title={i.title}
+              title={findingTitle(i.result, side)}
               badges={
                 <div className="run-state">
                   <Badge value={i.severity} />
@@ -145,11 +146,11 @@ export function IncidentDetail() {
             </PageHead>
             <SourceRoute side={side} />
             <p className="meta">
-              {checkName(i.result, side)} · rule version {i.result.ruleVersion}
+              {checkName(i.result, side)} · {i.batchCode} · rule version {i.result.ruleVersion}
             </p>
             {error && <ErrorNote error={error} />}
             <Progress i={i} />
-            <Panel title={findingTitle(i.result, side)}>
+            <Panel title="What was found">
               <div className="result-body pad">
                 <p>{findingText(i.result, side)}</p>
                 <EvidenceView result={i.result} names={side} />
@@ -235,7 +236,7 @@ function Investigations({ incidentId, side }: { incidentId: string; side: Side }
       aside={
         can('OPERATOR') && (
           <button type="button" className="btn" disabled={pending !== null} onClick={() => void propose()}>
-            Propose a diagnostic
+            {pending === 'propose' ? 'Preparing…' : 'Propose a diagnostic'}
           </button>
         )
       }
@@ -255,7 +256,7 @@ function Investigations({ incidentId, side }: { incidentId: string; side: Side }
                 <li key={v.id} data-testid="investigation">
                   <p className="run-state">
                     <strong>{label(v.plan.operation)}</strong> <Badge value={v.state} />{' '}
-                    <span className="badge neutral">{v.origin === 'AI' ? `AI proposal, ${v.model}` : 'Deterministic, no AI'}</span>
+                    <span className="badge neutral">{originText(v)}</span>
                   </p>
                   <p>{v.rationale}</p>
                   <p className="muted small">Proposed {utc(v.createdAt)}</p>
@@ -276,7 +277,7 @@ function Investigations({ incidentId, side }: { incidentId: string; side: Side }
                   )}
                   {v.result && (
                     <div className="investigation-result">
-                      <p>{v.result.summary}</p>
+                      <p>{v.result.results.length ? v.result.results.filter((r) => r.code !== 'CONNECTIVITY').map((r) => summaryText(r, side)).join('. ') : v.result.summary}</p>
                       <p className="muted small">
                         {v.result.sourceRead ? 'Sources were read' : 'No source was read'}, finished {utc(v.executedAt)}
                       </p>

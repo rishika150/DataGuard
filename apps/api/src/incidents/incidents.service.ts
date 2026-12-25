@@ -17,8 +17,8 @@ import { deterministicReport } from './report';
 
 const FROM = `incidents i JOIN check_results c ON c.id = i.check_result_id JOIN runs r ON r.id = i.run_id
   JOIN batches b ON b.id = r.batch_id LEFT JOIN users ua ON ua.id = i.acknowledged_by LEFT JOIN users ur ON ur.id = i.resolved_by`;
-const SELECT = `i.id, i.run_id AS "runId", i.check_result_id AS "checkResultId", c.code AS "checkCode", c.scope,
-  b.batch_code AS "batchCode", b.demo, i.title, i.severity, i.status, i.created_at AS "createdAt",
+const SELECT = `i.id, i.run_id AS "runId", i.check_result_id AS "checkResultId", c.code AS "checkCode", c.scope, c.status AS "checkStatus",
+  c.metrics, r.dataset_id AS "datasetId", r.batch_id AS "batchId", b.batch_code AS "batchCode", b.demo, i.title, i.severity, i.status, i.created_at AS "createdAt",
   i.acknowledged_at AS "acknowledgedAt", ua.email AS "acknowledgedBy", i.resolved_at AS "resolvedAt",
   ur.email AS "resolvedBy", i.resolution_note AS "resolutionNote"`;
 

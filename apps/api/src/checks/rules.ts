@@ -51,6 +51,7 @@ export interface RuleContext {
 const LABEL: Record<SideScope, string> = { REFERENCE: 'Reference', DOWNSTREAM: 'Downstream' };
 const FUTURE_TOLERANCE_MS = 5 * 60_000;
 const n = (v: number) => v.toLocaleString('en-US');
+const plural = (v: number, one: string, many = `${one}s`) => `${n(v)} ${v === 1 ? one : many}`;
 const inconclusive = (summary: string, metrics?: Record<string, MetricValue>): Finding => ({ status: 'INCONCLUSIVE', summary, metrics });
 
 function evidence(ids: Iterable<string> = [], details: Record<string, unknown> = {}): Evidence {
@@ -149,9 +150,9 @@ function schemaContract(s: SideState): Finding {
   const forbidden = s.mapping.allowAdditionalFields ? 0 : additional.length;
   if (missing.size || changed || forbidden) {
     const parts = [
-      missing.size && `${missing.size} required field(s) missing`,
-      changed && `${changed} field type(s) differ from the contract`,
-      forbidden && `${forbidden} field(s) not permitted by the contract`,
+      missing.size && `${plural(missing.size, 'required field')} missing`,
+      changed && `${plural(changed, 'field type differs', 'field types differ')} from the contract`,
+      forbidden && `${plural(forbidden, 'field')} not permitted by the contract`,
     ].filter(Boolean);
     const partial = coverage === 'FULL' ? '' : '. The batch was not fully checked, so there may be more';
     return { status: 'FAIL', summary: `${label} schema: ${parts.join('; ')}${partial}`, metrics, details };
@@ -173,7 +174,7 @@ function schemaContract(s: SideState): Finding {
     ? `${label} schema matches the contract in the catalog and in all ${n(rowsChecked)} batch rows`
     : `${label} required fields match the contract in all ${n(rowsChecked)} batch rows`;
   if (additional.length || drift) {
-    const what = additional.length ? `${additional.length} additional field(s) present` : 'the schema changed since the previous snapshot';
+    const what = additional.length ? `${plural(additional.length, 'additional field is', 'additional fields are')} present` : 'the schema changed since the previous snapshot';
     return { status: 'WARN', summary: `${verified}, but ${what}`, metrics, details };
   }
   const basis = declared ? '' : `; other fields were sampled from ${n(governing.sampling.sampleSize ?? 0)} of them`;
@@ -207,13 +208,13 @@ function freshness(s: SideState, ctx: RuleContext): Finding {
   const ageHours = (ctx.asOf - latest) / 3_600_000;
   const metrics = { ...base, latestUpdatedAt: new Date(latest).toISOString(), ageHours: Math.round(ageHours * 100) / 100 };
   if (latest > ctx.asOf + FUTURE_TOLERANCE_MS) {
-    return { status: 'FAIL', summary: `${label} batch contains updates later than the recorded as_of`, metrics };
+    return { status: 'FAIL', summary: `${label} batch contains updates later than the reference time`, metrics };
   }
   if (ageHours > ctx.freshnessHours) {
-    return { status: 'FAIL', summary: `${label} data is ${metrics.ageHours}h old at as_of; the limit is ${ctx.freshnessHours}h`, metrics };
+    return { status: 'FAIL', summary: `${label} data was ${plural(metrics.ageHours, 'hour')} old at the reference time; the limit is ${plural(ctx.freshnessHours, 'hour')}`, metrics };
   }
-  if (invalid > 0) return inconclusive(`${label} batch has ${n(invalid)} row(s) without a valid updated_at`, metrics);
-  return { status: 'PASS', summary: `${label} data was updated within ${ctx.freshnessHours}h of as_of`, metrics };
+  if (invalid > 0) return inconclusive(`${label} batch has ${plural(invalid, 'row')} without a valid updated_at`, metrics);
+  return { status: 'PASS', summary: `${label} data was updated within ${plural(ctx.freshnessHours, 'hour')} of the reference time`, metrics };
 }
 
 function fieldValidity(s: SideState): Finding {
@@ -237,7 +238,7 @@ function fieldValidity(s: SideState): Finding {
   }
   const metrics = { rows: rows.length, invalidRows };
   return invalidRows > 0
-    ? { status: 'FAIL', summary: `${LABEL[s.scope]} batch has ${n(invalidRows)} invalid row(s)`, metrics, ids, details: { issues } }
+    ? { status: 'FAIL', summary: `${LABEL[s.scope]} batch has ${plural(invalidRows, 'invalid row')}`, metrics, ids, details: { issues } }
     : { status: 'PASS', summary: `All ${n(rows.length)} ${LABEL[s.scope].toLowerCase()} rows are valid`, metrics };
 }
 
@@ -263,7 +264,7 @@ function duplicateKeys(s: SideState): Finding {
   if (duplicates.length === 0) return { status: 'PASS', summary: `${LABEL[s.scope]} keys are unique`, metrics };
   return {
     status: 'FAIL',
-    summary: `${LABEL[s.scope]} batch has ${n(duplicates.length)} duplicated key(s) and ${n(excessRows)} excess row(s)`,
+    summary: `${LABEL[s.scope]} batch has ${plural(duplicates.length, 'duplicated key')} and ${plural(excessRows, 'excess row')}`,
     metrics,
     ids: duplicates.map(([id]) => id),
     details: { occurrences: Object.fromEntries(duplicates.slice(0, EVIDENCE_CAP)) },
@@ -321,7 +322,7 @@ function keyCoverage(ctx: RuleContext): Finding {
   const extraIds = extra.slice(0, EVIDENCE_CAP - missingIds.length);
   return {
     status: 'FAIL',
-    summary: `${n(missing.length)} key(s) missing downstream and ${n(extra.length)} unexpected`,
+    summary: `${plural(missing.length, 'key')} missing downstream and ${n(extra.length)} unexpected`,
     metrics,
     ids: [...missingIds, ...extraIds],
     details: {
@@ -368,7 +369,7 @@ function amountMatch(ctx: RuleContext): Finding {
     excludedInvalidAmounts,
   };
   const excluded = excludedDuplicateKeys + excludedInvalidAmounts;
-  const note = excluded ? `; ${n(excluded)} key(s) excluded as duplicated or invalid` : '';
+  const note = excluded ? `; ${plural(excluded, 'key')} excluded as duplicated or invalid` : '';
   if (comparable === 0) return inconclusive(`No uniquely matched keys with valid amounts to compare${note}`, metrics);
   if (mismatches.length === 0) return { status: 'PASS', summary: `${n(comparable)} comparable amounts are equal${note}`, metrics };
   return {

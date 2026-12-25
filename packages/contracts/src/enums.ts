@@ -49,6 +49,16 @@ export const PLAN_OPERATIONS = [
 ] as const;
 export type PlanOperation = (typeof PLAN_OPERATIONS)[number];
 
+/** Providers with an implemented adapter, plus `off`. */
+export const AI_MODES = ['off', 'openai'] as const;
+export type AiMode = (typeof AI_MODES)[number];
+/**
+ * What happened to the model's part in a proposal. OFF: no model configured. UNAVAILABLE: no usable answer arrived.
+ * REJECTED: an answer arrived and failed the policy. LIMITED: the usage limit prevented the call.
+ */
+export const AI_OUTCOMES = ['OFF', 'PROPOSED', 'UNAVAILABLE', 'REJECTED', 'LIMITED'] as const;
+export type AiOutcome = (typeof AI_OUTCOMES)[number];
+
 export const AUDIT_ENTITY_TYPES = ['RUN', 'INCIDENT', 'INVESTIGATION', 'SCHEDULE', 'SESSION'] as const;
 export type AuditEntityType = (typeof AUDIT_ENTITY_TYPES)[number];
 

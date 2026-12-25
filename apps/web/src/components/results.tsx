@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { type EvidenceGroup, evidenceGroups, evidenceStatement } from '../lib/evidence';
-import { bySeriousness, checkName, findingText, findingTitle, type SideNames } from '../lib/findings';
+import { bySeriousness, checkName, findingText, findingTitle, type SideNames, summaryText } from '../lib/findings';
 import { type Result, rowBalance } from '../lib/reconciliation';
 import { duration, label, metricText } from './format';
 import { RowBalanceView } from './RowBalance';
@@ -115,7 +115,7 @@ function ResultItem({ r, names, incident, all }: { r: Result; names: SideNames; 
         <summary>
           <Badge value={r.status} />
           <span className="result-name">{title}</span>
-          {text === null && <span className="result-summary">{r.summary}</span>}
+          {text === null && <span className="result-summary">{summaryText(r, names)}</span>}
         </summary>
         <div className="result-body">
           {text !== null && <p>{text}</p>}
