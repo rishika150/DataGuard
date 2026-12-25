@@ -33,7 +33,7 @@ A BSON double is not accepted as an integer amount even when it has no fractiona
 ## D-07 Schedules
 Missed slots are skipped: one run is created for the due slot and `next_due_at` moves to the next future slot on the same grid. Enabling a schedule places the first run one full interval ahead.
 
-## D-08 AI mode
+## D-08 AI mode (superseded by D-23)
 Only `AI_MODE=off` is implemented in this wave. `openai` and `anthropic` stop startup with a clear message. Proposals are rule-based, labelled `DETERMINISTIC`, and pass the same strict plan policy an untrusted proposal would. That policy also refuses reasons that look like queries, accepting that some innocent wording is refused.
 
 ## D-09 What viewers can see (**approved**)
@@ -101,3 +101,25 @@ The layout, colours, type, banner, illustration and chart follow the approved de
 - Latest results per batch and freshness, which the specification requires on the overview, sit below the recent runs in closed sections.
 
 Inter is served from the application's own origin with its licence at `/licenses/inter-OFL.txt`, so the content security policy is unchanged. The file is a subset for Latin text; other characters fall back to the system font.
+
+## D-23 AI provider
+OpenAI is the one provider, as the release instructions name it when none has been chosen. `AI_MODE=anthropic` stops startup with a clear message.
+- The API is called with `fetch` rather than an SDK: it is one request, and an SDK would add a dependency and its own automatic retries.
+- The model must be configured; there is no default, because none has been verified. Startup fails without a model or key.
+- The provider's address is a constant. An environment value could otherwise send the key and evidence elsewhere.
+- Failed calls are not retried and count towards the limits, because they may have been billed.
+
+## D-24 What the model receives
+Counts, statuses, configured field names and issue counts of the incident's own run. All 13 results are included so that the choice between diagnostics can be reasoned; evidence may be cited from any of them, but must include the incident's own. Sample ids, amounts, summaries, batch names and source names are left out. The optional `question` is accepted, as the API contract requires, but not forwarded: it is free text that could hold personal data or instructions.
+
+## D-25 Checks on the model's wording
+Beyond the plan policy, an explanation is refused if it contains a number that was not supplied, a record id, a percentage, a confidence claim, a link or markup. This refuses some harmless sentences and cannot detect a false sentence that uses supplied figures. The rule-based proposal remains available in either case.
+
+## D-26 Recording how a proposal came about
+Migration 0003 adds nullable `investigations.ai_outcome` and `ai_code`, and an index for counting model calls. Without them, the reason for a fallback would disappear when the page is reloaded. Existing rows keep NULL and are shown as before. Daily limits are counted from the audit log, so they survive restarts.
+
+## D-27 Findings worded from fields
+Incident titles in the interface come from the check's recorded counts, not from the stored sentence. New summaries use proper singular and plural forms. Stored titles, results and audit entries are not rewritten; older "row(s)" wording is adjusted only when displayed. `IncidentDto`, `freshness` and `latestByBatch` gained dataset and batch ids, so that figures from two datasets cannot be mixed.
+
+## D-28 Deployment
+The supplied overlays were kept and tightened: the proxy has a read-only filesystem, one capability and no admin endpoint, and container logs are rotated. The rehearsal gained checks for setup credentials, security headers, the investigation flow and viewer redaction, and recreates every container instead of restarting two. No memory limits are set, because none have been tested at the row cap. CI uploads only `reports/verify.json`; logs and browser traces can contain session data.

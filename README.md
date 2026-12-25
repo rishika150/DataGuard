@@ -14,9 +14,9 @@ The included example compares retail orders in PostgreSQL with a warehouse feed 
 | Component | Status |
 |---|---|
 | PostgreSQL and MongoDB connectors | Tested against real servers |
-| AI investigation | Not included yet. `AI_MODE=off` is the only mode; proposals are rule-based and labelled that way |
+| AI proposals (optional) | OpenAI provider implemented and tested against a local HTTP server. **Not verified with the live service.** Off by default; proposals are then rule-based and labelled that way |
 | Oracle connector | Not implemented; shown as "Not configured" |
-| Public deployment | None |
+| HTTPS deployment | Rehearsed locally. Not deployed publicly |
 
 ## Run it locally
 You need Docker with Compose, and Node.js 22.12 or later.
@@ -53,6 +53,14 @@ Then, under **Runs**, start each batch:
 
 `DEMO_MODE=true` adds a password-free, read-only viewer sign-in.
 
+## AI proposals
+With `AI_MODE=openai`, a model may suggest which predefined diagnostic to run for an incident. It gets counts and check statuses, never records, credentials or free text. The answer must match a strict schema, cite evidence from the same run and use only figures it was given. An operator must approve it, and it runs once. If the model is unavailable or its answer is rejected, a rule-based proposal is used and the page says why.
+
+Set `AI_MODEL` and `AI_API_KEY` in `.env` to enable it. Calls are billed by OpenAI and limited per day. Viewers and scheduled runs never call a model.
+
+## Deploy
+`npm run rehearse:https` starts a disposable copy behind a local HTTPS proxy on port 18443. It checks certificates, cookies, both batches, viewer restrictions and persistence, then removes everything. [deploy/README.md](deploy/README.md) describes a single-host deployment, and the [runbook](docs/RUNBOOK.md) covers troubleshooting, backup, restore and rollback.
+
 ## Test it
 ```sh
 npx playwright install chromium   # once
@@ -75,7 +83,7 @@ To run parts separately: `npm run test:unit`, `npm run verify:stack`, or `npm ru
 These are local figures, not a prediction for other environments. The [full report](docs/benchmarks/REPORT.md) covers read time, memory, method and hardware.
 
 ## API
-All routes are under `/api/v1` and described in [`openapi.json`](openapi.json), which is generated from the schemas that validate requests. A running server also returns it to signed-in users at `/api/v1/openapi.json`. Mutations must send an `Origin` header that matches `PUBLIC_ORIGIN`, and `POST /runs` needs an `Idempotency-Key`.
+All routes are under `/api/v1` and described in [docs/API.md](docs/API.md) and [`openapi.json`](openapi.json), which is generated from the schemas that validate requests. A running server also returns it to signed-in users at `/api/v1/openapi.json`. Mutations must send an `Origin` header that matches `PUBLIC_ORIGIN`, and `POST /runs` needs an `Idempotency-Key`.
 
 ## Layout
 | Path | Contents |
@@ -84,6 +92,7 @@ All routes are under `/api/v1` and described in [`openapi.json`](openapi.json), 
 | `apps/web` | React interface |
 | `packages/contracts` | Types, enums and request schemas shared by both |
 | `db/migrations` | Control database schema and grants |
+| `deploy` | HTTPS overlays, rehearsal and release checks |
 | `tests` | Unit, integration and browser suites |
 
-[System design](docs/SYSTEM_DESIGN.md) covers the architecture, failure behaviour, security boundaries and known limits. [Decisions](docs/DECISIONS.md) records the choices behind it.
+[System design](docs/SYSTEM_DESIGN.md) covers the architecture, failure behaviour, security boundaries and known limits. [Decisions](docs/DECISIONS.md) records the choices behind it. [Demo](docs/DEMO.md) has a 90-second walkthrough.

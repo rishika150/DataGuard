@@ -1,8 +1,8 @@
 # System design
 
 ```
-Browser ── same origin ──> API + built SPA ──┐
-                                             ├──> Control PostgreSQL
+Browser ── HTTPS proxy ──> API + built SPA ──┐            API ── optional ──> OpenAI
+          (deployed only)                    ├──> Control PostgreSQL
                               Worker ────────┘    catalog, run queue, results, incidents, audit
                                 │
                          Connector registry
@@ -11,7 +11,15 @@ Browser ── same origin ──> API + built SPA ──┐
                     (read only)        (read only)
 ```
 
-One codebase and image, two processes. The API validates, authorizes and records; the worker contacts sources. The one exception is an approved investigation, where the API runs a single bounded diagnostic through the same engine.
+One codebase and image, two processes. The API validates, authorizes and records; the worker contacts sources. The one exception is an approved investigation, where the API runs a single bounded diagnostic through the same engine. If AI is enabled, the API is also the only process that contacts the provider.
+
+## An AI proposal, end to end
+1. An operator asks for a proposal. The API checks the role, a per-minute limit and that no other request of theirs is pending.
+2. One transaction counts the last 24 hours of `AI_REQUESTED` audit events against the daily limits and adds this one.
+3. The request is built from the stored results of that run: statuses, numeric metrics, configured field names, issue counts and sampling information. Text that a source controls is dropped, and the operator's question is not forwarded.
+4. One HTTPS call, without tools, storage, redirects or retries, under one deadline (20 s by default) and with bounded output.
+5. The answer must be a strict plan: ids equal to the server's, an operation allowed for this check, evidence from this run that includes the incident's own result, no unknown figure, record id, percentage, link, markup or query.
+6. A valid plan is stored as an AI proposal. Otherwise the rule-based plan is stored with the reason. Either way an operator must approve it, and the fixed diagnostic runs once through the check engine.
 
 ## A run, end to end
 1. `POST /runs` resolves ids to server-side configuration, freezes it on the run, and inserts the run and its audit event in one transaction. The idempotency key is unique per user.
@@ -48,7 +56,11 @@ If a worker dies, its lease expires and another claims the run with a new token.
 - Driver errors are reduced to a category before they reach results, logs or responses.
 - Compose publishes only the API, on loopback. Databases sit on an internal network. Application containers run as non-root with a read-only filesystem and no capabilities.
 
+- An AI key is read only by the API process, sent only to a fixed address, and never logged. The provider's error text is discarded.
+- Behind HTTPS, the proxy is the only published service. It runs with a read-only filesystem and one capability, to bind ports 80 and 443.
+
 ## Known limits
+- The policy confirms that every figure in an AI explanation was supplied, not that the sentence is true. The explanation is labelled as a proposal for that reason.
 - The two sources are not read from one distributed snapshot. Results are exact for immutable batches; live data would need watermarks or consistent snapshots.
 - MongoDB schema is inferred from the 200 highest `_id` documents of the batch. Mapped fields are also checked on every row, but an additional field that only appears outside the sample goes unnoticed.
 - Cancelling a MongoDB read closes its connection. The server may keep working on it until it notices or `maxTimeMS` expires.

@@ -4,7 +4,7 @@ Run from repository root with Node 22.12+ and local Docker Compose supporting !r
 
     node deploy/rehearse.mjs
 
-This builds the API image, seeds a disposable stack, checks HTTPS, cookies, operator, both batches, demo viewer, denied write and restart persistence. Only localhost port 18443 is published. The test tears down its own temporary Compose project and volumes. It leaves the test image in Docker cache. Inspect reports/https.json at the tested commit. With a current verification report and benchmark, run the evidence consistency check.
+This builds the API image, seeds a disposable stack, checks HTTPS, security headers, cookies, setup credentials, both batches, the operator's incident flow, demo viewer redaction, denied writes and persistence after all containers are recreated. Only localhost port 18443 is published. The test tears down its own temporary Compose project and volumes. It also removes the test image. Inspect reports/https.json at the tested commit. With a current verification report and benchmark, run the evidence consistency check.
 
     node deploy/check-release.mjs
 
