@@ -95,4 +95,4 @@ All routes are under `/api/v1` and described in [docs/API.md](docs/API.md) and [
 | `deploy` | HTTPS overlays, rehearsal and release checks |
 | `tests` | Unit, integration and browser suites |
 
-[System design](docs/SYSTEM_DESIGN.md) covers the architecture, failure behaviour, security boundaries and known limits. [Decisions](docs/DECISIONS.md) records the choices behind it. [Demo](docs/DEMO.md) has a 90-second walkthrough.
+[System design](docs/SYSTEM_DESIGN.md) covers the architecture, failure behaviour, security boundaries and known limits. [Decisions](docs/DECISIONS.md) records the choices behind it. The [release report](docs/RELEASE_REPORT.md) lists what was verified and what was not. [Demo](docs/DEMO.md) has a 90-second walkthrough.
