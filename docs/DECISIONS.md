@@ -45,7 +45,7 @@ The login page must know whether demo mode is on before anyone signs in. The API
 ## D-11 Login rate limit
 Counters live in API process memory: per address and account, and per address. This is correct for the single API replica in this release and resets on restart. More replicas would need shared storage.
 
-## D-12 What a schema result claims (**review**)
+## D-12 What a schema result claims (**approved**)
 SCHEMA_CONTRACT separates metadata from the rows of the batch, and reports `batchCoverage` (`FULL`, `PARTIAL`, `EMPTY`, `NONE`) and `batchRowsChecked`.
 - A violation seen in metadata that governs the batch, or in any row that was read, is a FAIL even when coverage is incomplete.
 - PASS and WARN need every row of the batch. Otherwise the result is INCONCLUSIVE and says that only metadata, or part of the batch, was checked.
@@ -53,7 +53,7 @@ SCHEMA_CONTRACT separates metadata from the rows of the batch, and reports `batc
 
 An unreadable or oversize batch therefore changes this check from PASS to INCONCLUSIVE.
 
-## D-13 Batch-scoped schema for inferred sources (**review**)
+## D-13 Batch-scoped schema for inferred sources (**approved**)
 A MongoDB collection sample mixes batches, so it no longer decides a batch's result. A second sample, limited to the batch and to 200 documents, does. The collection sample still feeds the source page, and its drift is reported as `collectionDriftDetected` without changing the status. A declared PostgreSQL catalog governs every batch, so it needs no second sample.
 
 Migration 0002 adds nullable `schema_snapshots.batch_id` so that batch drift is compared with the same batch. Existing rows keep NULL, meaning the whole source.
@@ -74,3 +74,17 @@ Revisit when Jest updates `glob`. `npm audit --omit=dev` reports nothing.
 
 ## D-17 No package manager in the runtime image
 The Node base image bundles npm, which carries the same affected `glob` and `minimatch`. The application never runs npm, so the final image deletes npm, npx, corepack and yarn. They still exist in the base image's lower layers, but not in the container's filesystem. `verify:stack` fails if the image contains a development-only package or any `node_modules` outside `/app`.
+
+## D-18 Deadline on the monotonic clock
+D-15 relied on a timer alone, so a result computed by code that blocked the event loop could be accepted after the budget. `withBudget` now fixes a deadline with `performance.now()` before the work starts and checks it before accepting a value. An earlier cancellation keeps its own reason, and work that throws synchronously also aborts the signal.
+
+Limit: a timer cannot interrupt synchronous CPU-bound code. Such work runs to its end and is refused only then. The row cap bounds how long rule evaluation can take, so worker threads were not added.
+
+## D-19 Check durations exclude source latency
+`durationMs` of CONNECTIVITY used to include the probe's round trip, which also inflated the benchmark's validation figure. Every `durationMs` now covers rule evaluation only. The round trip remains available as the `latencyMs` metric. Results stored before this change keep their old values.
+
+## D-20 Figures derived in the interface
+Coverage, agreement, row balance and affected orders are computed from stored check results by the pure functions in `apps/web/src/lib`; the API is unchanged. They return nothing when a check was inconclusive, a denominator is zero or evidence is incomplete.
+- The row balance is drawn as steps only when the steps add up to the observed downstream total.
+- Affected orders are a union of ids, never a sum of counts, and are given only when every id is present in the evidence. Otherwise the number of checks needing review is stated.
+- Evidence always states the total found and how many records are listed. DataGuard keeps at most 50 per check, and the filter covers only those.
