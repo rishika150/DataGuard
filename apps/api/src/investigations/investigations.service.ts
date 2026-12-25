@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
 import {
   type AiStatus,
   CHECK_BY_OPERATION,
@@ -14,6 +14,8 @@ import {
 } from '@dataguard/contracts';
 import { writeAudit } from '../audit/audit';
 import { CheckEngine, type RunConfig } from '../checks/engine';
+import { BudgetExceededError, withBudget } from '../common/budget';
+import { CONFIG, type Config } from '../common/config';
 import { Db, paginate } from '../common/db';
 import { AppError, conflict, notFound, tooMany } from '../common/errors';
 import type { Actor } from '../common/http';
@@ -32,7 +34,7 @@ const SELECT = `v.id, v.incident_id AS "incidentId", v.origin, v.state, v.valida
   v.evidence_refs AS "evidenceRefs", v.provider, v.model, v.created_at AS "createdAt", v.approved_at AS "approvedAt",
   v.executed_at AS "executedAt", (v.state = 'APPROVED' AND coalesce(v.execution_lease_until > now(), false)) AS "inProgress",
   v.result_summary AS result`;
-/** Longer than the connect and query timeouts combined, so a live execution cannot be overtaken. */
+/** Longer than the largest permitted run budget plus cleanup, so a live execution cannot be overtaken. */
 const EXECUTION_LEASE_SECONDS = 120;
 
 const RATIONALE: Record<PlanOperation, string> = {
@@ -48,7 +50,7 @@ interface ExecutionScope {
   plan: InvestigationDto['plan'];
   state: InvestigationDto['state'];
   busy: boolean;
-  incident_id: string;
+  batch_id: string;
   as_of: string;
   config: RunConfig;
   summary: string;
@@ -62,6 +64,7 @@ export class InvestigationsService {
     private readonly db: Db,
     private readonly engine: CheckEngine,
     private readonly incidents: IncidentsService,
+    @Inject(CONFIG) private readonly config: Config,
   ) {}
 
   async propose(incidentId: string, actor: Actor): Promise<CreateInvestigationResponse> {
@@ -136,7 +139,7 @@ export class InvestigationsService {
     const token = randomUUID();
     const scope = await this.db.tx(async (q) => {
       const [row] = await q.query<ExecutionScope>(
-        `SELECT v.validated_plan_json AS plan, v.state, coalesce(v.execution_lease_until > now(), false) AS busy, v.incident_id,
+        `SELECT v.validated_plan_json AS plan, v.state, coalesce(v.execution_lease_until > now(), false) AS busy, r.batch_id,
            r.as_of, r.config_snapshot AS config, c.summary
          FROM investigations v JOIN incidents i ON i.id = v.incident_id JOIN runs r ON r.id = i.run_id
          JOIN check_results c ON c.id = i.check_result_id WHERE v.id = $1 FOR UPDATE OF v`,
@@ -163,6 +166,9 @@ export class InvestigationsService {
         'UPDATE investigations SET execution_token = NULL, execution_lease_until = NULL WHERE id = $1 AND execution_token = $2',
         [id, token],
       );
+      if (e instanceof BudgetExceededError) {
+        throw new AppError(504, 'DIAGNOSTIC_TIMEOUT', 'The sources took too long to answer. The approval is still valid; try again later');
+      }
       throw e;
     }
     await this.db.tx(async (q) => {
@@ -193,8 +199,10 @@ export class InvestigationsService {
         result: { operation, sourceRead: false, summary, asOf: scope.as_of, executedReads: [], results: [] },
       };
     }
-    const prior = await latestSchemas(this.db, scope.config);
-    const run = await this.engine.run(scope.config, new Date(scope.as_of), prior, ['CONNECTIVITY', check]);
+    const prior = await latestSchemas(this.db, scope.config, scope.batch_id);
+    const run = await withBudget(this.config.RUN_BUDGET_MS, (signal) =>
+      this.engine.run(scope.config, new Date(scope.as_of), prior, { only: ['CONNECTIVITY', check], signal }),
+    );
     const findings = run.results.filter((r) => r.code === check);
     const unavailable = run.results.some((r) => r.status === 'ERROR');
     return {

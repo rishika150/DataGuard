@@ -1,6 +1,28 @@
-import { datasetMappingsSchema, type SchemaSnapshot, type SourceKind } from '@dataguard/contracts';
-import type { PriorSchemas, RunConfig } from '../checks/engine';
+import { CHECK_CODES, datasetMappingsSchema, SOURCE_KINDS, type SchemaSnapshot, type SourceKind } from '@dataguard/contracts';
+import { z } from 'zod';
+import type { PriorSchema, PriorSchemas, RunConfig } from '../checks/engine';
 import type { Queryable } from '../common/db';
+
+/** Stored configuration that cannot be executed. Retrying does not help until someone corrects it. */
+export class InvalidConfigurationError extends Error {
+  constructor() {
+    super('The stored dataset configuration is invalid');
+    this.name = 'InvalidConfigurationError';
+  }
+}
+
+const side = z.object({ sourceId: z.guid(), kind: z.enum(SOURCE_KINDS), configRef: z.string() });
+export const runConfigSchema: z.ZodType<RunConfig> = z.object({
+  datasetId: z.guid(),
+  batchCode: z.string().min(1),
+  expectedCount: z.int().positive().nullable(),
+  maxRows: z.int().positive(),
+  freshnessHours: z.int().positive(),
+  mappings: datasetMappingsSchema,
+  reference: side,
+  downstream: side,
+  checks: z.array(z.object({ code: z.enum(CHECK_CODES), version: z.int() })),
+});
 
 interface ConfigRow {
   dataset_id: string;
@@ -41,31 +63,34 @@ export async function freezeConfig(
      ORDER BY array_position(ARRAY['CONNECTIVITY','SCHEMA_CONTRACT','FRESHNESS','FIELD_VALIDITY','DUPLICATE_KEYS',
        'ROW_COUNT','KEY_COVERAGE','AMOUNT_MATCH'], code)`,
   );
-  return {
-    asOf: row.as_of,
-    config: {
-      datasetId: row.dataset_id,
-      batchCode: row.batch_code,
-      expectedCount: row.expected_count,
-      maxRows: row.max_rows,
-      freshnessHours: row.freshness_hours,
-      mappings: datasetMappingsSchema.parse(row.mappings),
-      reference: { sourceId: row.ref_id, kind: row.ref_kind, configRef: row.ref_config },
-      downstream: { sourceId: row.down_id, kind: row.down_kind, configRef: row.down_config },
-      checks,
-    },
-  };
+  const config = runConfigSchema.safeParse({
+    datasetId: row.dataset_id,
+    batchCode: row.batch_code,
+    expectedCount: row.expected_count,
+    maxRows: row.max_rows,
+    freshnessHours: row.freshness_hours,
+    mappings: row.mappings,
+    reference: { sourceId: row.ref_id, kind: row.ref_kind, configRef: row.ref_config },
+    downstream: { sourceId: row.down_id, kind: row.down_kind, configRef: row.down_config },
+    checks,
+  });
+  if (!config.success) throw new InvalidConfigurationError();
+  return { asOf: row.as_of, config: config.data };
 }
 
-export async function latestSchemas(q: Queryable, config: RunConfig): Promise<PriorSchemas> {
-  const load = async (sourceId: string): Promise<SchemaSnapshot | null> => {
+export async function latestSchemas(q: Queryable, config: RunConfig, batchId: string): Promise<PriorSchemas> {
+  const load = async (sourceId: string, batch: string | null): Promise<SchemaSnapshot | null> => {
     const [row] = await q.query<SchemaSnapshot>(
       `SELECT schema_json AS fields, fingerprint, sampling_info AS sampling FROM schema_snapshots
-       WHERE source_id = $1 AND dataset_id = $2 ORDER BY observed_at DESC, id LIMIT 1`,
-      [sourceId, config.datasetId],
+       WHERE source_id = $1 AND dataset_id = $2 AND batch_id IS NOT DISTINCT FROM $3 ORDER BY observed_at DESC, id LIMIT 1`,
+      [sourceId, config.datasetId, batch],
     );
     return row ?? null;
   };
-  const [REFERENCE, DOWNSTREAM] = await Promise.all([load(config.reference.sourceId), load(config.downstream.sourceId)]);
+  const both = async (sourceId: string): Promise<PriorSchema> => {
+    const [source, batch] = await Promise.all([load(sourceId, null), load(sourceId, batchId)]);
+    return { source, batch };
+  };
+  const [REFERENCE, DOWNSTREAM] = await Promise.all([both(config.reference.sourceId), both(config.downstream.sourceId)]);
   return { REFERENCE, DOWNSTREAM };
 }

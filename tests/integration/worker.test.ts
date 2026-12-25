@@ -119,6 +119,7 @@ test('a run that crashes its worker on the last attempt is closed as FAILED', as
 
 test('the run budget is enforced', async () => {
   const { worker, ctx } = await h.worker({ RUN_BUDGET_MS: 100 });
+  // An engine that ignores cancellation altogether must still not hold the worker.
   jest.spyOn(ctx.get(CheckEngine), 'run').mockReturnValue(new Promise(() => undefined));
   const id = await operator.run(h.datasetId, small);
   await worker.tick();
@@ -181,7 +182,7 @@ test('empty, oversize and live-clock batches', async () => {
   const over = await run(small);
   await h.control.query('UPDATE datasets SET max_rows = 100000');
   expect(over.outcome).toBe('INCONCLUSIVE');
-  expect(['ROW_COUNT', 'KEY_COVERAGE', 'AMOUNT_MATCH', 'DUPLICATE_KEYS'].map((c) => status(over, c))).toEqual(Array(4).fill('INCONCLUSIVE'));
+  expect(['SCHEMA_CONTRACT', 'ROW_COUNT', 'KEY_COVERAGE', 'AMOUNT_MATCH', 'DUPLICATE_KEYS'].map((c) => status(over, c))).toEqual(Array(5).fill('INCONCLUSIVE'));
 
   const fresh = referenceRows('live', 2).map((r) => ({ ...r, updated_at: new Date() }));
   const live = await run(await h.batch('live', fresh, fresh.map(doc), { asOf: null }));

@@ -1,3 +1,4 @@
+import { BudgetExceededError, withBudget } from '../../apps/api/src/common/budget';
 import { datasetMappingsSchema } from '@dataguard/contracts';
 import { hashPassword, verifyPassword } from '../../apps/api/src/auth/password';
 import { loadConfig } from '../../apps/api/src/common/config';
@@ -18,6 +19,7 @@ describe('configuration fails closed', () => {
     ['unimplemented AI provider', { AI_MODE: 'openai' }, /no implemented provider/],
     ['unknown AI mode', { AI_MODE: 'magic' }, /AI_MODE/],
     ['lease shorter than the run budget', { LEASE_SECONDS: '60' }, /LEASE_SECONDS/],
+    ['lease that leaves no time for cleanup', { LEASE_SECONDS: '91' }, /LEASE_SECONDS/],
   ])('%s is refused', (_n, extra, message) => expect(() => loadConfig({ ...env, ...extra }, 'api')).toThrow(message));
   test('errors name keys, never values', () => {
     expect(() => loadConfig({ ...env, PORT: 'hunter2' }, 'api')).toThrow(/^Invalid configuration: PORT$/);
@@ -62,4 +64,31 @@ test('fixtures match the golden table before any engine code runs', () => {
   expect([reference.length, new Set(reference.map((r) => r.order_id)).size]).toEqual([10_000, 10_000]);
   expect([downstream.length, new Set(downstream.map((r) => r.order_id)).size]).toEqual([9975, 9970]);
   expect(new Set(downstream.map((r) => r.row_id)).size).toBe(9975);
+});
+
+describe('time budget', () => {
+  test('returns the value of work that finishes in time', async () => {
+    await expect(withBudget(1000, () => Promise.resolve(7))).resolves.toBe(7);
+  });
+  test('on expiry the signal is aborted and cleanup is awaited before rejecting', async () => {
+    let cleaned = false;
+    const work = (signal: AbortSignal) =>
+      new Promise<never>((_, reject) => {
+        signal.addEventListener('abort', () =>
+          setTimeout(() => {
+            cleaned = true;
+            reject(new Error('cancelled'));
+          }, 30),
+        );
+      });
+    await expect(withBudget(10, work)).rejects.toBeInstanceOf(BudgetExceededError);
+    expect(cleaned).toBe(true);
+  });
+  test('work is not started when the controller was already aborted', async () => {
+    const controller = new AbortController();
+    controller.abort(new Error('lease lost'));
+    const work = jest.fn();
+    await expect(withBudget(1000, work, controller)).rejects.toThrow('lease lost');
+    expect(work).not.toHaveBeenCalled();
+  });
 });

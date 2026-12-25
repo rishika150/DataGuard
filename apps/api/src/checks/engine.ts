@@ -17,12 +17,19 @@ export interface RunConfig {
 }
 export interface EngineResult {
   results: CheckOutput[];
-  sides: { sourceId: string; health: HealthResult; schema: SchemaSnapshot | null }[];
+  sides: { sourceId: string; health: HealthResult; schema: SchemaSnapshot | null; batchSchema: SchemaSnapshot | null }[];
   metrics: { referenceRowsRead: number; downstreamRowsRead: number; referenceReadMs: number | null; downstreamReadMs: number | null };
+  /** Statements the sources actually answered, with placeholders in place of bound values. */
   executedReads: { source: string; text: string }[];
 }
-export type PriorSchemas = Partial<Record<SideScope, SchemaSnapshot | null>>;
+/** The latest stored snapshots: `source` covers the whole relation, `batch` only the batch being checked. */
+export interface PriorSchema {
+  source: SchemaSnapshot | null;
+  batch: SchemaSnapshot | null;
+}
+export type PriorSchemas = Partial<Record<SideScope, PriorSchema>>;
 
+const published = ({ health, schema, batchSchema }: SideState) => ({ health, schema, batchSchema });
 const codeOf = (e: unknown): SourceErrorCode => (e instanceof SourceError ? e.code : 'QUERY_FAILED');
 
 /** Contacts each source once per run, then hands the canonical batches to the pure rules. */
@@ -30,11 +37,21 @@ const codeOf = (e: unknown): SourceErrorCode => (e instanceof SourceError ? e.co
 export class CheckEngine {
   constructor(private readonly registry: AdapterRegistry) {}
 
-  async run(config: RunConfig, asOf: Date, prior: PriorSchemas, only?: readonly CheckCode[]): Promise<EngineResult> {
-    const [reference, downstream] = await Promise.all([
-      this.inspect('REFERENCE', config, prior.REFERENCE ?? null),
-      this.inspect('DOWNSTREAM', config, prior.DOWNSTREAM ?? null),
+  async run(
+    config: RunConfig,
+    asOf: Date,
+    prior: PriorSchemas,
+    { only, signal }: { only?: readonly CheckCode[]; signal?: AbortSignal } = {},
+  ): Promise<EngineResult> {
+    // Both sides settle before an abort is reported, so no read is still being cleaned up when this rejects.
+    const [ref, down] = await Promise.allSettled([
+      this.inspect('REFERENCE', config, prior.REFERENCE, signal),
+      this.inspect('DOWNSTREAM', config, prior.DOWNSTREAM, signal),
     ]);
+    signal?.throwIfAborted();
+    if (ref.status === 'rejected') throw ref.reason;
+    if (down.status === 'rejected') throw down.reason;
+    const [reference, downstream] = [ref.value, down.value];
     const checks = only ? config.checks.filter((c) => only.includes(c.code)) : config.checks;
     const results = evaluate(
       {
@@ -50,8 +67,8 @@ export class CheckEngine {
     return {
       results,
       sides: [
-        { sourceId: config.reference.sourceId, health: reference.state.health, schema: reference.state.schema },
-        { sourceId: config.downstream.sourceId, health: downstream.state.health, schema: downstream.state.schema },
+        { sourceId: config.reference.sourceId, ...published(reference.state) },
+        { sourceId: config.downstream.sourceId, ...published(downstream.state) },
       ],
       metrics: {
         referenceRowsRead: reference.state.batch?.rows.length ?? 0,
@@ -59,16 +76,16 @@ export class CheckEngine {
         referenceReadMs: ms(reference.state),
         downstreamReadMs: ms(downstream.state),
       },
-      executedReads: [reference.read, downstream.read].filter((r) => r !== null),
+      executedReads: [...reference.reads, ...downstream.reads],
     };
   }
 
-  private async inspect(scope: SideScope, config: RunConfig, priorSchema: SchemaSnapshot | null) {
+  private async inspect(scope: SideScope, config: RunConfig, prior: PriorSchema | undefined, signal?: AbortSignal) {
     const side = scope === 'REFERENCE' ? config.reference : config.downstream;
     const mapping = scope === 'REFERENCE' ? config.mappings.reference : config.mappings.downstream;
     const adapter: SourceAdapter | null = this.registry.get(side.kind, side.configRef);
     const health: HealthResult = adapter
-      ? await adapter.health()
+      ? await adapter.health({ signal })
       : { ok: false, latencyMs: 0, checkedAt: new Date().toISOString(), errorCode: 'NOT_CONFIGURED' };
     const state: SideState = {
       scope,
@@ -76,20 +93,28 @@ export class CheckEngine {
       health,
       schema: null,
       schemaError: null,
-      priorSchema,
+      priorSchema: prior?.source ?? null,
+      batchSchema: null,
+      batchSchemaError: null,
+      priorBatchSchema: prior?.batch ?? null,
       batch: null,
       batchError: null,
       maxRows: config.maxRows,
     };
-    if (!adapter || !health.ok) return { state, read: null };
-    const [schema, batch] = await Promise.allSettled([
-      adapter.discoverSchema({ mapping }),
-      adapter.readBatch({ mapping }, config.batchCode, config.maxRows),
+    if (!adapter || !health.ok) return { state, reads: [] };
+    const statements = new Set<string>();
+    const ctx = { signal, onRead: (text: string) => void statements.add(text) };
+    const [schema, sample, batch] = await Promise.allSettled([
+      adapter.discoverSchema({ mapping }, ctx),
+      adapter.sampleBatchSchema({ mapping }, config.batchCode, ctx),
+      adapter.readBatch({ mapping }, config.batchCode, config.maxRows, ctx),
     ]);
     if (schema.status === 'fulfilled') state.schema = schema.value;
     else state.schemaError = codeOf(schema.reason);
+    if (sample.status === 'fulfilled') state.batchSchema = sample.value;
+    else state.batchSchemaError = codeOf(sample.reason);
     if (batch.status === 'fulfilled') state.batch = batch.value;
     else state.batchError = codeOf(batch.reason);
-    return { state, read: state.batch ? { source: side.kind, text: adapter.describeRead({ mapping }) } : null };
+    return { state, reads: [...statements].map((text) => ({ source: side.kind, text })) };
   }
 }

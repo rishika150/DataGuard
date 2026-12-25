@@ -6,7 +6,7 @@ import {
   outcomeOf,
   severityFor,
 } from '@dataguard/contracts';
-import { evaluate, type RuleContext } from '../../apps/api/src/checks/rules';
+import { evaluate, type RuleContext, type SideScope, type SideState } from '../../apps/api/src/checks/rules';
 import { AS_OF_MS, context, down, MISSING, NULL, type RowSpec, side, snapshot } from '../support/rows';
 
 const HOUR = 3_600_000;
@@ -162,6 +162,69 @@ describe('schema contract', () => {
   test('one bad document in the batch fails even when the sample looks right', () => {
     const ctx = pair(ids('A'), [{ id: 'A' }, { id: 'B', override: { status: MISSING } }]);
     expect(check(ctx, 'SCHEMA_CONTRACT', 'DOWNSTREAM')).toMatchObject({ status: 'FAIL', metrics: { missingFields: 1 } });
+  });
+});
+
+describe('schema contract never claims more than was inspected', () => {
+  const both = (extra: Partial<SideState>, specs: RowSpec[] = ids('A'), overflow = false) =>
+    (['REFERENCE', 'DOWNSTREAM'] as const).map((scope) => {
+      const ctx = context(side('REFERENCE', specs, extra, overflow), side('DOWNSTREAM', specs, extra, overflow));
+      return check(ctx, 'SCHEMA_CONTRACT', scope);
+    });
+  test('every row read: PASS, stating the rows checked', () => {
+    for (const r of both({}, ids('A', 'B'))) {
+      expect(r).toMatchObject({ status: 'PASS', metrics: { batchCoverage: 'FULL', batchRowsChecked: 2 } });
+      expect(r.summary).toContain('all 2 batch rows');
+    }
+  });
+  test.each([
+    ['unreadable batch', { batch: null, batchError: 'TIMEOUT' as const }, ids('A'), false, 'NONE', 0],
+    ['batch over the cap', {}, ids('A'), true, 'PARTIAL', 1],
+    ['empty batch', {}, [], false, 'EMPTY', 0],
+  ])('%s: good metadata alone is INCONCLUSIVE', (_name, extra, specs, overflow, batchCoverage, batchRowsChecked) => {
+    for (const r of both(extra, specs, overflow)) {
+      expect(r).toMatchObject({ status: 'INCONCLUSIVE', metrics: { batchCoverage, batchRowsChecked, missingFields: 0 } });
+      expect(r.summary).toContain('the batch was not verified');
+    }
+  });
+  test('an additional field does not turn an unverified batch into a warning', () => {
+    const schema = snapshot('REFERENCE', (t) => (t.note = 'string'));
+    expect(both({ schema, batch: null, batchError: 'TIMEOUT' })[0]).toMatchObject({ status: 'INCONCLUSIVE', metrics: { additionalFields: 1 } });
+  });
+  test('violations confirmed by metadata survive an unreadable batch', () => {
+    const bad = (scope: SideScope) => snapshot(scope, (t) => (t.amount_minor = 'string'));
+    const lost = { batch: null, batchError: 'TIMEOUT' as const };
+    const ctx = context(side('REFERENCE', [], { ...lost, schema: bad('REFERENCE') }), side('DOWNSTREAM', [], { ...lost, batchSchema: bad('DOWNSTREAM') }));
+    for (const scope of ['REFERENCE', 'DOWNSTREAM'] as const) {
+      const r = check(ctx, 'SCHEMA_CONTRACT', scope);
+      expect(r).toMatchObject({ status: 'FAIL', metrics: { typeMismatches: 1, batchCoverage: 'NONE' } });
+      expect(r.summary).toContain('not fully checked');
+    }
+  });
+  test('violations seen in the rows survive the cap and unreadable metadata', () => {
+    const specs = [{ id: 'A', override: { status: MISSING } }];
+    for (const r of both({}, specs, true)) expect(r).toMatchObject({ status: 'FAIL', metrics: { missingFields: 1, batchCoverage: 'PARTIAL' } });
+    for (const r of both({ schema: null, schemaError: 'TIMEOUT', batchSchema: null }, specs)) expect(r.status).toBe('FAIL');
+  });
+  test('unreadable metadata without a violation is an ERROR', () => {
+    for (const r of both({ schema: null, schemaError: 'TIMEOUT', batchSchema: null })) expect(r.status).toBe('ERROR');
+  });
+  test('a collection-wide sample never decides a batch, but its drift is reported', () => {
+    const other = snapshot('DOWNSTREAM', (t) => {
+      t.amount_minor = 'string';
+      t.stray = 'string';
+    });
+    const ctx = context(side('REFERENCE', ids('A')), side('DOWNSTREAM', ids('A'), { schema: other, priorSchema: snapshot('DOWNSTREAM') }));
+    expect(check(ctx, 'SCHEMA_CONTRACT', 'DOWNSTREAM')).toMatchObject({
+      status: 'PASS',
+      metrics: { additionalFields: 0, driftDetected: false, collectionDriftDetected: true },
+      evidence: { details: { collectionDrift: { added: ['stray'], retyped: ['amount_minor'] } } },
+    });
+  });
+  test('drift against the previous sample of the same batch is a warning', () => {
+    const prior = snapshot('DOWNSTREAM', (t) => (t.legacy = 'string'));
+    const ctx = context(side('REFERENCE', ids('A')), side('DOWNSTREAM', ids('A'), { priorBatchSchema: prior }));
+    expect(check(ctx, 'SCHEMA_CONTRACT', 'DOWNSTREAM')).toMatchObject({ status: 'WARN', metrics: { driftDetected: true } });
   });
 });
 

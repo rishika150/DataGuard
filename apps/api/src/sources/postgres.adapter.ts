@@ -6,10 +6,17 @@ import {
   type SchemaField,
   type SchemaSnapshot,
 } from '@dataguard/contracts';
-import { Pool, type PoolClient, type types } from 'pg';
+import { Client, Pool, type PoolClient, type types } from 'pg';
 import { errorTag, log } from '../common/logger';
 import { BatchBuilder, fingerprint, type Observed } from './normalize';
-import { type CanonicalBatch, type ConfiguredDataset, type SourceAdapter, SourceError, type SourceErrorCode } from './types';
+import {
+  type CanonicalBatch,
+  type ConfiguredDataset,
+  type ReadContext,
+  type SourceAdapter,
+  SourceError,
+  type SourceErrorCode,
+} from './types';
 
 /** Every value arrives as wire text, so nothing is rounded or coerced before validation. */
 const rawText = { getTypeParser: () => (v: string) => v } as unknown as typeof types;
@@ -46,11 +53,18 @@ function classify(e: unknown): SourceErrorCode {
   return 'QUERY_FAILED';
 }
 
+const COLUMNS_SQL = `SELECT column_name, data_type, is_nullable FROM information_schema.columns
+WHERE table_schema = $1 AND table_name = $2 ORDER BY ordinal_position LIMIT 500`;
+const CANCEL_TIMEOUT_MS = 1000;
+
 export class PostgresAdapter implements SourceAdapter {
   readonly kind = 'POSTGRES' as const;
   private readonly pool: Pool;
 
-  constructor(url: string, opts: { connectTimeoutMs: number; queryTimeoutMs: number }) {
+  constructor(
+    private readonly url: string,
+    opts: { connectTimeoutMs: number; queryTimeoutMs: number },
+  ) {
     this.pool = new Pool({
       connectionString: url,
       max: 4,
@@ -64,42 +78,87 @@ export class PostgresAdapter implements SourceAdapter {
     this.pool.on('error', (e) => log.warn('source connection lost', { source: 'POSTGRES', error: errorTag(e) }));
   }
 
-  private async withClient<T>(work: (c: PoolClient) => Promise<T>): Promise<T> {
+  private async connect(signal?: AbortSignal): Promise<PoolClient> {
+    signal?.throwIfAborted();
     let client: PoolClient;
     try {
       client = await this.pool.connect();
     } catch (e) {
+      signal?.throwIfAborted();
       const code = classify(e);
       throw new SourceError(code === 'QUERY_FAILED' ? 'UNREACHABLE' : code);
     }
+    if (signal?.aborted) {
+      client.release();
+      throw signal.reason;
+    }
+    return client;
+  }
+
+  private async withClient<T>(work: (c: PoolClient) => Promise<T>, signal?: AbortSignal): Promise<T> {
+    const client = await this.connect(signal);
+    let cancelling: Promise<void> | undefined;
+    const onAbort = () => {
+      cancelling = this.cancel(client);
+    };
+    // The pool stops listening while a client is checked out. The query itself also rejects, so nothing is hidden.
+    const onError = (e: Error) => log.warn('source connection lost', { source: 'POSTGRES', error: errorTag(e) });
+    client.on('error', onError);
+    signal?.addEventListener('abort', onAbort, { once: true });
+    const finish = (discard: boolean) => {
+      signal?.removeEventListener('abort', onAbort);
+      client.off('error', onError);
+      client.release(discard);
+    };
     try {
       const result = await work(client);
-      client.release();
+      signal?.throwIfAborted();
+      finish(false);
       return result;
     } catch (e) {
-      // The connection may still be busy after a timeout, so it is not reused.
-      client.release(true);
+      await cancelling;
+      // The connection may still be busy after a timeout or cancellation, so it is never reused.
+      finish(true);
+      signal?.throwIfAborted();
       throw e instanceof SourceError ? e : new SourceError(classify(e));
     }
   }
 
-  async health(): Promise<HealthResult> {
+  /** Stops the statement on the server, which closing the socket alone would not do, then drops the connection. */
+  private async cancel(client: PoolClient): Promise<void> {
+    const { processID } = client as unknown as { processID: number | null };
+    const side = new Client({ connectionString: this.url, connectionTimeoutMillis: CANCEL_TIMEOUT_MS, query_timeout: CANCEL_TIMEOUT_MS });
+    side.on('error', () => undefined);
+    try {
+      await side.connect();
+      await side.query('SELECT pg_cancel_backend($1)', [processID]);
+    } catch (e) {
+      // statement_timeout still bounds the statement on the server.
+      log.warn('source query could not be cancelled', { source: 'POSTGRES', error: errorTag(e) });
+    } finally {
+      side.end().catch(() => undefined);
+      (client as unknown as Client).end().catch(() => undefined);
+    }
+  }
+
+  async health({ signal }: ReadContext = {}): Promise<HealthResult> {
     const started = performance.now();
     let errorCode: SourceErrorCode | null = null;
     try {
-      await this.withClient((c) => c.query('SELECT 1'));
+      await this.withClient((c) => c.query('SELECT 1'), signal);
     } catch (e) {
+      signal?.throwIfAborted();
       errorCode = e instanceof SourceError ? e.code : 'QUERY_FAILED';
     }
     return { ok: errorCode === null, latencyMs: performance.now() - started, checkedAt: new Date().toISOString(), errorCode };
   }
 
-  private async columns(c: PoolClient, { mapping }: ConfiguredDataset): Promise<SchemaField[]> {
-    const { rows } = await c.query<{ column_name: string; data_type: string; is_nullable: string }>(
-      `SELECT column_name, data_type, is_nullable FROM information_schema.columns
-       WHERE table_schema = $1 AND table_name = $2 ORDER BY ordinal_position LIMIT 500`,
-      [mapping.namespace, mapping.relation],
-    );
+  private async columns(c: PoolClient, { mapping }: ConfiguredDataset, onRead: ReadContext['onRead']): Promise<SchemaField[]> {
+    const { rows } = await c.query<{ column_name: string; data_type: string; is_nullable: string }>(COLUMNS_SQL, [
+      mapping.namespace,
+      mapping.relation,
+    ]);
+    onRead?.(COLUMNS_SQL);
     if (rows.length === 0) throw new SourceError('RELATION_MISSING');
     return rows.map((r) => ({
       name: r.column_name,
@@ -108,8 +167,8 @@ export class PostgresAdapter implements SourceAdapter {
     }));
   }
 
-  async discoverSchema(dataset: ConfiguredDataset): Promise<SchemaSnapshot> {
-    const fields = await this.withClient((c) => this.columns(c, dataset));
+  async discoverSchema(dataset: ConfiguredDataset, { signal, onRead }: ReadContext = {}): Promise<SchemaSnapshot> {
+    const fields = await this.withClient((c) => this.columns(c, dataset, onRead), signal);
     return {
       fields,
       fingerprint: fingerprint(fields),
@@ -123,6 +182,11 @@ export class PostgresAdapter implements SourceAdapter {
     };
   }
 
+  /** Declared columns apply to every batch, so there is nothing to sample. */
+  sampleBatchSchema(): Promise<null> {
+    return Promise.resolve(null);
+  }
+
   private statement({ mapping }: ConfiguredDataset, fields: readonly CanonicalField[]): string {
     const col = (f: CanonicalField) => quote(mapping.fields[f].field);
     return (
@@ -131,22 +195,21 @@ export class PostgresAdapter implements SourceAdapter {
     );
   }
 
-  describeRead(dataset: ConfiguredDataset): string {
-    return this.statement(dataset, CANONICAL_FIELDS);
-  }
-
-  async readBatch(dataset: ConfiguredDataset, batchId: string, limit: number): Promise<CanonicalBatch> {
+  async readBatch(
+    dataset: ConfiguredDataset,
+    batchId: string,
+    limit: number,
+    { signal, onRead }: ReadContext = {},
+  ): Promise<CanonicalBatch> {
     const started = performance.now();
     return this.withClient(async (c) => {
-      const types = new Map((await this.columns(c, dataset)).map((f) => [f.name, f.types[0] ?? 'other']));
+      const types = new Map((await this.columns(c, dataset, onRead)).map((f) => [f.name, f.types[0] ?? 'other']));
       const fieldOf = (f: CanonicalField) => dataset.mapping.fields[f].field;
       if (!types.has(fieldOf('batch_id')) || !types.has(fieldOf('row_id'))) throw new SourceError('QUERY_FAILED');
       const present = CANONICAL_FIELDS.filter((f) => types.has(fieldOf(f)));
-      const { rows } = await c.query<(string | null)[]>({
-        text: this.statement(dataset, present),
-        values: [batchId, limit + 1],
-        rowMode: 'array',
-      });
+      const text = this.statement(dataset, present);
+      const { rows } = await c.query<(string | null)[]>({ text, values: [batchId, limit + 1], rowMode: 'array' });
+      onRead?.(text);
       const builder = new BatchBuilder(dataset.mapping);
       for (const row of rows.slice(0, limit)) {
         const raw = Object.fromEntries(CANONICAL_FIELDS.map((f) => [f, { type: 'missing', value: null }])) as Record<
@@ -159,7 +222,7 @@ export class PostgresAdapter implements SourceAdapter {
         builder.add(raw);
       }
       return builder.finish(rows.length > limit, performance.now() - started);
-    });
+    }, signal);
   }
 
   close(): Promise<void> {

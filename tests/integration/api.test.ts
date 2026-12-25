@@ -154,6 +154,13 @@ describe('runs', () => {
     await operator.post('/runs', { datasetId: randomUUID(), batchId: batch }).set('Idempotency-Key', randomUUID()).expect(404);
     await operator.post('/runs', { datasetId: h.datasetId, batchId: batch, table: 'users' }).set('Idempotency-Key', randomUUID()).expect(400);
   });
+  test('an invalid stored configuration is a 409, not a 500', async () => {
+    const { rows } = await h.control.query('SELECT mappings FROM datasets');
+    await h.control.query(`UPDATE datasets SET mappings = '{}'`);
+    const res = await operator.post('/runs', { datasetId: h.datasetId, batchId: batch }).set('Idempotency-Key', randomUUID());
+    await h.control.query('UPDATE datasets SET mappings = $1', [rows[0].mappings]);
+    expect([res.status, res.body.error.code]).toEqual([409, 'CONFIGURATION_INVALID']);
+  });
   test('results are paginated and filterable', async () => {
     const { runId } = await incident();
     const page = (await viewer.get(`/runs/${runId}/results?page=2&pageSize=5`).expect(200)).body;
@@ -229,6 +236,38 @@ describe('investigations in deterministic mode', () => {
     expect(await auditActions(v.id)).toEqual(['INVESTIGATION_PROPOSED', 'INVESTIGATION_APPROVED', 'INVESTIGATION_EXECUTED']);
     expect((await viewer.get(`/incidents/${id}/investigations`).expect(200)).body.items).toHaveLength(1);
     expect(await count()).toEqual(before);
+  });
+  test('executed reads show the statement that ran, without columns the source lacks', async () => {
+    await h.source.query('ALTER TABLE ops.orders RENAME COLUMN status TO status_old');
+    const { id, runId } = await incident('SCHEMA_CONTRACT');
+    const v = (await operator.post(`/incidents/${id}/investigations`).expect(201)).body.investigation;
+    await operator.post(`/investigations/${v.id}/approve`).expect(200);
+    const res = await operator.post(`/investigations/${v.id}/execute`).expect(200);
+    await h.source.query('ALTER TABLE ops.orders RENAME COLUMN status_old TO status');
+    const reads: { source: string; text: string }[] = res.body.result.executedReads;
+    expect(reads.filter((r) => r.text.includes('"ops"."orders"'))).toEqual([
+      {
+        source: 'POSTGRES',
+        text: 'SELECT "row_id", "order_id", "batch_id", "business_date", "updated_at", "amount_minor" FROM "ops"."orders" WHERE "batch_id" = $1 ORDER BY "row_id" LIMIT $2',
+      },
+    ]);
+    // Catalog and batch read for PostgreSQL; collection sample, batch sample and batch read for MongoDB.
+    expect(reads.map((r) => r.source).sort()).toEqual(['MONGODB', 'MONGODB', 'MONGODB', 'POSTGRES', 'POSTGRES']);
+    expect(JSON.stringify(reads)).not.toMatch(/small|test-reader-password|127\.0\.0\.1/);
+    const failed = (await operator.get(`/runs/${runId}/results?code=SCHEMA_CONTRACT&scope=REFERENCE`).expect(200)).body.items[0];
+    expect(failed).toMatchObject({ status: 'FAIL', evidence: { details: { missing: ['status'] } } });
+  });
+  test('a diagnostic that exceeds its budget is cancelled and can be executed again', async () => {
+    const { id } = await incident();
+    const limited = await h.api({ RUN_BUDGET_MS: 400 });
+    const s = await Session.login(limited, 'operator');
+    const v = (await s.post(`/incidents/${id}/investigations`).expect(201)).body.investigation;
+    await s.post(`/investigations/${v.id}/approve`).expect(200);
+    await h.source.query('BEGIN; LOCK TABLE ops.orders IN ACCESS EXCLUSIVE MODE');
+    const slow = await s.post(`/investigations/${v.id}/execute`);
+    await h.source.query('ROLLBACK');
+    expect([slow.status, slow.body.error.code]).toEqual([504, 'DIAGNOSTIC_TIMEOUT']);
+    expect((await operator.post(`/investigations/${v.id}/execute`).expect(200)).body.state).toBe('EXECUTED');
   });
   test('parallel executions run the diagnostic once', async () => {
     const { id } = await incident();

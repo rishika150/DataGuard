@@ -36,6 +36,11 @@ export class Db implements Queryable {
   async tx<R>(work: (q: Queryable) => Promise<R>): Promise<R> {
     const client: PoolClient = await this.pool.connect();
     let broken: Error | undefined;
+    // A checked-out client has no pool listener; without one, a dropped connection would end the process.
+    const onError = (e: Error) => {
+      broken = e;
+    };
+    client.on('error', onError);
     try {
       await client.query('BEGIN');
       const result = await work({
@@ -49,6 +54,7 @@ export class Db implements Queryable {
       });
       throw e;
     } finally {
+      client.off('error', onError);
       client.release(broken);
     }
   }

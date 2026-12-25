@@ -52,6 +52,31 @@ test('schema discovery uses real metadata, and Mongo is labelled as a sample', a
   expect(b.sampling).toMatchObject({ inferred: true, sampleSize: 5, sampleLimit: 200 });
 });
 
+test('batch sampling sees only its own batch and is bounded; PostgreSQL has nothing to sample', async () => {
+  const rows = referenceRows('zz-other', 250);
+  await h.mongo.collection('orders').insertMany(rows.map((r) => ({ ...doc(r), amount_minor: 'text', stray: true })));
+  const small = await mongo.sampleBatchSchema(downstream, 'small');
+  expect(small.sampling.sampleSize).toBe(5);
+  expect(small.fields.find((f) => f.name === 'amount_minor')!.types).toEqual(['integer']);
+  expect(small.fields.some((f) => f.name === 'stray')).toBe(false);
+  expect((await mongo.sampleBatchSchema(downstream, 'zz-other')).sampling.sampleSize).toBe(200);
+  expect((await mongo.discoverSchema(downstream)).fields.some((f) => f.name === 'stray')).toBe(true);
+  expect(await pg.sampleBatchSchema()).toBeNull();
+  await h.mongo.collection('orders').deleteMany({ batch_id: 'zz-other' });
+});
+
+test('statements are reported only after the source has answered them', async () => {
+  const seen: string[] = [];
+  const failing = new PostgresAdapter('postgres://u:hunter2@127.0.0.1:1/db', opts);
+  await expect(failing.readBatch(reference, 'small', 10, { onRead: (s) => seen.push(s) })).rejects.toMatchObject({ code: 'UNREACHABLE' });
+  await failing.close();
+  expect(seen).toEqual([]);
+  await mongo.readBatch(downstream, 'small', 10, { onRead: (s) => seen.push(s) });
+  expect(seen).toEqual([
+    'db.orders.find({"batch_id":{"$eq":<batch>}}, {"_id":1,"order_id":1,"batch_id":1,"business_date":1,"updated_at":1,"amount_minor":1,"status":1}).sort({"_id":1}).limit(<cap + 1>)',
+  ]);
+});
+
 test('invalid values are flagged, never coerced', async () => {
   await h.source.query(`INSERT INTO ops.orders VALUES
     ('n1', NULL, 'bad', NULL, 'infinity', 9007199254740993, 'PLACED'), ('n2', 'K', 'bad', '2026-01-01', '2026-01-01Z', -5, 'LOST')`);

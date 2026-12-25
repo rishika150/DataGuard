@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { CLEANUP_GRACE_MS } from './budget';
 
 export const CONFIG = Symbol('CONFIG');
 
@@ -50,8 +51,8 @@ export function loadConfig(env: NodeJS.ProcessEnv, role: 'api' | 'worker'): Conf
   if (c.AI_MODE !== 'off') {
     throw new Error(`AI_MODE=${c.AI_MODE} has no implemented provider in this release; set AI_MODE=off`);
   }
-  if (c.LEASE_SECONDS * 1000 <= c.RUN_BUDGET_MS) {
-    throw new Error('LEASE_SECONDS must exceed RUN_BUDGET_MS');
+  if (c.LEASE_SECONDS * 1000 <= c.RUN_BUDGET_MS + CLEANUP_GRACE_MS) {
+    throw new Error('LEASE_SECONDS must exceed RUN_BUDGET_MS plus the cleanup grace period');
   }
   const url = new URL(c.PUBLIC_ORIGIN);
   const local = ['localhost', '127.0.0.1'].includes(url.hostname);

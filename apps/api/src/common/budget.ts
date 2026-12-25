@@ -1,0 +1,55 @@
+import { errorTag, log } from './logger';
+
+export class BudgetExceededError extends Error {
+  constructor() {
+    super('Time budget exceeded');
+    this.name = 'BudgetExceededError';
+  }
+}
+
+/** How long to wait for cancelled reads to release their connections before moving on. */
+export const CLEANUP_GRACE_MS = 2000;
+
+/**
+ * Runs work under a deadline. On expiry, or if the caller aborts the controller, the signal cancels the work and
+ * this waits briefly for its cleanup. A value that arrives after the abort is always discarded.
+ */
+export async function withBudget<T>(
+  ms: number,
+  work: (signal: AbortSignal) => Promise<T>,
+  controller = new AbortController(),
+): Promise<T> {
+  const { signal } = controller;
+  signal.throwIfAborted();
+  const timer = setTimeout(() => controller.abort(new BudgetExceededError()), ms);
+  const aborted = new Promise<never>((_, reject) => {
+    signal.addEventListener('abort', () => reject(signal.reason as Error), { once: true });
+  });
+  const task = work(signal);
+  try {
+    const value = await Promise.race([task, aborted]);
+    signal.throwIfAborted();
+    return value;
+  } catch (e) {
+    if (signal.aborted && !(await settles(task, CLEANUP_GRACE_MS))) {
+      log.warn('cancelled work did not stop within the cleanup grace period', { reason: errorTag(signal.reason) });
+    }
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function settles(task: Promise<unknown>, ms: number): Promise<boolean> {
+  let timer: NodeJS.Timeout | undefined;
+  const done = task.then(
+    () => true,
+    () => true,
+  );
+  const late = new Promise<false>((resolve) => (timer = setTimeout(() => resolve(false), ms)));
+  try {
+    return await Promise.race([done, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}

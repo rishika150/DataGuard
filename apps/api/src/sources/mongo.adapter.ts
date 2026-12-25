@@ -8,7 +8,14 @@ import {
 } from '@dataguard/contracts';
 import { Decimal128, Double, Int32, Long, MongoClient, ObjectId } from 'mongodb';
 import { BatchBuilder, fingerprint, type Observed } from './normalize';
-import { type CanonicalBatch, type ConfiguredDataset, type SourceAdapter, SourceError, type SourceErrorCode } from './types';
+import {
+  type CanonicalBatch,
+  type ConfiguredDataset,
+  type ReadContext,
+  type SourceAdapter,
+  SourceError,
+  type SourceErrorCode,
+} from './types';
 
 export const SCHEMA_SAMPLE_LIMIT = 200;
 
@@ -28,6 +35,9 @@ function observe(v: unknown): Observed {
   if (v instanceof ObjectId) return { type: 'object_id', value: v.toHexString() };
   return { type: 'other', value: null };
 }
+
+/** The scope filter as displayed, with a placeholder where the batch value was bound. */
+const scopeText = (field: string) => `{${JSON.stringify(field)}:{"$eq":<batch>}}`;
 
 function classify(e: unknown): SourceErrorCode {
   const { code, name, message } = (e ?? {}) as { code?: unknown; name?: string; message?: string };
@@ -55,20 +65,26 @@ export class MongoAdapter implements SourceAdapter {
     });
   }
 
-  private async guard<T>(work: () => Promise<T>): Promise<T> {
+  private async guard<T>(work: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    signal?.throwIfAborted();
     try {
-      return await work();
+      const result = await work();
+      signal?.throwIfAborted();
+      return result;
     } catch (e) {
+      // On abort the driver closes the cursor and drops the connection it was using.
+      signal?.throwIfAborted();
       throw e instanceof SourceError ? e : new SourceError(classify(e));
     }
   }
 
-  async health(): Promise<HealthResult> {
+  async health({ signal }: ReadContext = {}): Promise<HealthResult> {
     const started = performance.now();
     let errorCode: SourceErrorCode | null = null;
     try {
-      await this.guard(() => this.client.db().command({ ping: 1 }, { timeoutMS: this.queryTimeoutMs }));
+      await this.guard(() => this.client.db().command({ ping: 1 }, { timeoutMS: this.queryTimeoutMs, signal }), signal);
     } catch (e) {
+      signal?.throwIfAborted();
       errorCode = e instanceof SourceError ? e.code : 'QUERY_FAILED';
     }
     return { ok: errorCode === null, latencyMs: performance.now() - started, checkedAt: new Date().toISOString(), errorCode };
@@ -79,11 +95,33 @@ export class MongoAdapter implements SourceAdapter {
     return this.client.db().collection(mapping.relation);
   }
 
-  async discoverSchema(dataset: ConfiguredDataset): Promise<SchemaSnapshot> {
-    const docs = await this.guard(() =>
-      this.collection(dataset)
-        .find({}, { ...BSON, sort: { _id: -1 }, limit: SCHEMA_SAMPLE_LIMIT, maxTimeMS: this.queryTimeoutMs })
-        .toArray(),
+  discoverSchema(dataset: ConfiguredDataset, ctx: ReadContext = {}): Promise<SchemaSnapshot> {
+    return this.sample(dataset, null, ctx);
+  }
+
+  sampleBatchSchema(dataset: ConfiguredDataset, batchId: string, ctx: ReadContext = {}): Promise<SchemaSnapshot> {
+    return this.sample(dataset, batchId, ctx);
+  }
+
+  private async sample(dataset: ConfiguredDataset, batchId: string | null, { signal, onRead }: ReadContext): Promise<SchemaSnapshot> {
+    const { relation, fields: mapped } = dataset.mapping;
+    const batchField = mapped.batch_id.field;
+    const sort = { [mapped.row_id.field]: -1 as const };
+    const docs = await this.guard(
+      () =>
+        this.collection(dataset)
+          .find(batchId === null ? {} : { [batchField]: { $eq: batchId } }, {
+            ...BSON,
+            sort,
+            limit: SCHEMA_SAMPLE_LIMIT,
+            maxTimeMS: this.queryTimeoutMs,
+            signal,
+          })
+          .toArray(),
+      signal,
+    );
+    onRead?.(
+      `db.${relation}.find(${batchId === null ? '{}' : scopeText(batchField)}).sort(${JSON.stringify(sort)}).limit(${SCHEMA_SAMPLE_LIMIT})`,
     );
     const census = new Map<string, { types: Set<ObservedType>; present: number; nulls: number }>();
     for (const doc of docs) {
@@ -104,6 +142,7 @@ export class MongoAdapter implements SourceAdapter {
         nullable: c.nulls > 0 || c.present < docs.length,
       }))
       .sort((a, b) => a.name.localeCompare(b.name));
+    const where = batchId === null ? 'in the collection, across all batches' : 'of this batch';
     return {
       fields,
       fingerprint: fingerprint(fields),
@@ -112,33 +151,25 @@ export class MongoAdapter implements SourceAdapter {
         inferred: true,
         sampleSize: docs.length,
         sampleLimit: SCHEMA_SAMPLE_LIMIT,
-        note: `Inferred from the ${docs.length} highest _id documents; not a formal schema. Fields outside the sample are not seen.`,
+        note: `Inferred from the ${docs.length} highest _id documents ${where}; not a formal schema. Fields outside the sample are not seen.`,
       },
     };
   }
 
-  describeRead({ mapping }: ConfiguredDataset): string {
-    const projection = CANONICAL_FIELDS.map((f) => `"${mapping.fields[f].field}": 1`).join(', ');
-    return (
-      `db.${mapping.relation}.find({ "${mapping.fields.batch_id.field}": { "$eq": <batch> } }, { ${projection} })` +
-      `.sort({ "${mapping.fields.row_id.field}": 1 }).limit(<cap + 1>)`
-    );
-  }
-
-  async readBatch(dataset: ConfiguredDataset, batchId: string, limit: number): Promise<CanonicalBatch> {
+  async readBatch(
+    dataset: ConfiguredDataset,
+    batchId: string,
+    limit: number,
+    { signal, onRead }: ReadContext = {},
+  ): Promise<CanonicalBatch> {
     const started = performance.now();
-    const { fields } = dataset.mapping;
+    const { fields, relation } = dataset.mapping;
+    const projection = Object.fromEntries(CANONICAL_FIELDS.map((f) => [fields[f].field, 1 as const]));
+    const sort = { [fields.row_id.field]: 1 as const };
     return this.guard(async () => {
       const cursor = this.collection(dataset).find(
         { [fields.batch_id.field]: { $eq: batchId } },
-        {
-          ...BSON,
-          projection: Object.fromEntries(CANONICAL_FIELDS.map((f) => [fields[f].field, 1])),
-          sort: { [fields.row_id.field]: 1 },
-          limit: limit + 1,
-          batchSize: 5000,
-          maxTimeMS: this.queryTimeoutMs,
-        },
+        { ...BSON, projection, sort, limit: limit + 1, batchSize: 5000, maxTimeMS: this.queryTimeoutMs, signal },
       );
       const builder = new BatchBuilder(dataset.mapping);
       let read = 0;
@@ -149,8 +180,12 @@ export class MongoAdapter implements SourceAdapter {
           Object.fromEntries(CANONICAL_FIELDS.map((f) => [f, observe(doc[fields[f].field])])) as Record<CanonicalField, Observed>,
         );
       }
+      onRead?.(
+        `db.${relation}.find(${scopeText(fields.batch_id.field)}, ${JSON.stringify(projection)})` +
+          `.sort(${JSON.stringify(sort)}).limit(<cap + 1>)`,
+      );
       return builder.finish(read > limit, performance.now() - started);
-    });
+    }, signal);
   }
 
   close(): Promise<void> {

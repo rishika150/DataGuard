@@ -1,17 +1,23 @@
 import { randomUUID } from 'node:crypto';
 import { hostname } from 'node:os';
 import { Inject, Injectable } from '@nestjs/common';
-import { datasetMappingsSchema } from '@dataguard/contracts';
 import { CheckEngine } from '../checks/engine';
+import { withBudget } from '../common/budget';
 import { CONFIG, type Config } from '../common/config';
 import { Db } from '../common/db';
 import { errorTag, log } from '../common/logger';
-import { latestSchemas } from '../runs/run-config';
+import { latestSchemas, runConfigSchema } from '../runs/run-config';
 import { type ClaimedRun, RunQueue, StaleLeaseError } from './queue';
 
-class BudgetExceededError extends Error {
-  override name = 'BudgetExceededError';
+class ShutdownError extends Error {
+  override name = 'ShutdownError';
 }
+const REASONS: Record<string, string> = {
+  BudgetExceededError: 'The run exceeded its time budget',
+  ShutdownError: 'The worker shut down before the run finished',
+};
+/** After a maintenance stage fails, it is left alone for this long while claiming continues. */
+const STAGE_COOLDOWN_MS = 5000;
 
 @Injectable()
 export class Worker {
@@ -21,6 +27,8 @@ export class Worker {
   private loop: Promise<void> | null = null;
   private wake: (() => void) | null = null;
   private lastBeat = 0;
+  private active: AbortController | null = null;
+  private readonly pausedStages = new Map<string, number>();
 
   constructor(
     private readonly queue: RunQueue,
@@ -33,12 +41,12 @@ export class Worker {
     this.loop ??= this.run();
   }
 
-  /** Stops claiming and gives active work a bounded grace period; past that, lease expiry recovers the run. */
-  async stop(graceMs = 25_000) {
+  /** Stops claiming and gives active work a grace period, then cancels its reads and requeues the run. */
+  async stop(graceMs = 20_000) {
     this.stopping = true;
     this.wake?.();
-    let timer: NodeJS.Timeout | undefined;
-    await Promise.race([this.loop, new Promise<void>((resolve) => (timer = setTimeout(resolve, graceMs)))]);
+    const timer = setTimeout(() => this.active?.abort(new ShutdownError()), graceMs);
+    await this.loop;
     clearTimeout(timer);
   }
 
@@ -66,26 +74,47 @@ export class Worker {
     });
   }
 
-  /** One scheduling pass plus at most one run. Returns whether a run was processed. */
+  /**
+   * One maintenance pass plus at most one run. Returns whether a run was processed. A failing maintenance stage is
+   * logged and skipped, because it must never stop queued runs from being claimed.
+   */
   async tick(): Promise<boolean> {
     if (Date.now() - this.lastBeat > 5000) {
-      await this.queue.heartbeat(this.id);
-      this.lastBeat = Date.now();
+      await this.stage('heartbeat', async () => {
+        await this.queue.heartbeat(this.id);
+        this.lastBeat = Date.now();
+      });
     }
-    await this.queue.enqueueDue();
-    await this.queue.failExhausted();
+    await this.stage('schedules', () => this.queue.enqueueDue());
+    await this.stage('exhausted runs', () => this.queue.failExhausted());
     const run = await this.queue.claim();
     if (!run) return false;
     await this.process(run);
     return true;
   }
 
+  private async stage(name: string, work: () => Promise<unknown>) {
+    if ((this.pausedStages.get(name) ?? 0) > Date.now()) return;
+    try {
+      await work();
+    } catch (e) {
+      this.pausedStages.set(name, Date.now() + STAGE_COOLDOWN_MS);
+      log.error('worker stage failed', { workerId: this.id, stage: name, error: errorTag(e) });
+    }
+  }
+
   private async process(run: ClaimedRun) {
     const fields = { workerId: this.id, runId: run.id, attempt: run.attempt_count };
     log.info('run claimed', fields);
+    const controller = new AbortController();
+    this.active = controller;
     const lease = setInterval(
       () => {
-        Promise.all([this.queue.extendLease(run), this.queue.heartbeat(this.id)]).catch((e: unknown) =>
+        const extend = this.queue.extendLease(run).then((held) => {
+          // Another worker owns the run now; the fence would refuse this result anyway.
+          if (!held) controller.abort(new StaleLeaseError());
+        });
+        Promise.all([extend, this.queue.heartbeat(this.id)]).catch((e: unknown) =>
           log.warn('lease heartbeat failed', { ...fields, error: errorTag(e) }),
         );
       },
@@ -93,13 +122,17 @@ export class Worker {
     );
     try {
       const config = run.config_snapshot;
-      if (!datasetMappingsSchema.safeParse(config.mappings).success) {
+      if (!runConfigSchema.safeParse(config).success) {
         await this.queue.release(run, 'The frozen run configuration is invalid', true);
         log.error('run failed permanently', fields);
         return;
       }
-      const prior = await latestSchemas(this.db, config);
-      const result = await this.withinBudget(this.engine.run(config, new Date(run.as_of), prior));
+      const prior = await latestSchemas(this.db, config, run.batch_id);
+      const result = await withBudget(
+        this.config.RUN_BUDGET_MS,
+        (signal) => this.engine.run(config, new Date(run.as_of), prior, { signal }),
+        controller,
+      );
       const outcome = await this.queue.finalize(run, result);
       log.info('run completed', { ...fields, outcome });
     } catch (e) {
@@ -107,25 +140,14 @@ export class Worker {
         log.warn('stale lease; results discarded', fields);
         return;
       }
-      const reason = e instanceof BudgetExceededError ? 'The run exceeded its time budget' : 'An internal worker error occurred';
+      const reason = (e instanceof Error && REASONS[e.name]) || 'An internal worker error occurred';
       log.error('run attempt failed', { ...fields, error: errorTag(e) });
       // If this also fails (control database down), the lease expires and the run is reclaimed.
       const state = await this.queue.release(run, reason).catch((err: unknown) => errorTag(err));
       log.info('run released', { ...fields, state });
     } finally {
       clearInterval(lease);
-    }
-  }
-
-  private async withinBudget<T>(work: Promise<T>): Promise<T> {
-    let timer: NodeJS.Timeout | undefined;
-    const budget = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new BudgetExceededError()), this.config.RUN_BUDGET_MS);
-    });
-    try {
-      return await Promise.race([work, budget]);
-    } finally {
-      clearTimeout(timer);
+      this.active = null;
     }
   }
 }

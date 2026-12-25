@@ -35,13 +35,21 @@ export interface ConfiguredDataset {
   mapping: SideMapping;
 }
 
+export interface ReadContext {
+  /** Aborting cancels the read and releases its connection; the call then rejects with the abort reason. */
+  signal?: AbortSignal;
+  /** Receives each statement after the source has answered it, with placeholders in place of bound values. */
+  onRead?: (statement: string) => void;
+}
+
 export interface SourceAdapter {
   readonly kind: SourceKind;
-  health(): Promise<HealthResult>;
-  discoverSchema(dataset: ConfiguredDataset): Promise<SchemaSnapshot>;
-  readBatch(dataset: ConfiguredDataset, batchId: string, limit: number): Promise<CanonicalBatch>;
-  /** The exact bounded read `readBatch` issues, with placeholders instead of values. */
-  describeRead(dataset: ConfiguredDataset): string;
+  health(ctx?: ReadContext): Promise<HealthResult>;
+  /** Metadata for the whole relation or collection, regardless of batch. */
+  discoverSchema(dataset: ConfiguredDataset, ctx?: ReadContext): Promise<SchemaSnapshot>;
+  /** Bounded sample of one batch, or null when the source declares a schema that already governs every row. */
+  sampleBatchSchema(dataset: ConfiguredDataset, batchId: string, ctx?: ReadContext): Promise<SchemaSnapshot | null>;
+  readBatch(dataset: ConfiguredDataset, batchId: string, limit: number, ctx?: ReadContext): Promise<CanonicalBatch>;
   close(): Promise<void>;
 }
 

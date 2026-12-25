@@ -1,6 +1,6 @@
 // Full-stack gate: builds the real images, starts a disposable Compose project on fresh volumes, runs the browser
 // suite, then checks restart persistence, worker crash recovery and port exposure. Removes only what it created.
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -83,6 +83,25 @@ try {
   compose('up', '-d', '--wait', '--no-deps', 'worker');
   const recovered = await finished(queued[0]);
   assert(recovered.state === 'COMPLETED' && recovered.outcome === 'FAIL' && recovered.results.length === 13, 'the restarted worker completes it');
+
+  step('worker killed in the middle of a run');
+  const sql = (service, user, db, text) => ['exec', '-T', service, 'psql', '-qAt', '-U', user, '-d', db, '-c', text];
+  const lock = spawn('docker', ['compose', '-p', project, '--env-file', envFile,
+    ...sql('source-postgres', 'source_admin', 'retail', 'BEGIN; LOCK TABLE ops.orders IN ACCESS EXCLUSIVE MODE; SELECT pg_sleep(30)')], { env, stdio: 'ignore' });
+  const locks = () => compose(...sql('source-postgres', 'source_admin', 'retail', "SELECT count(*) FROM pg_locks WHERE mode = 'AccessExclusiveLock' AND granted AND relation = 'ops.orders'::regclass")).trim();
+  await until('the source lock', async () => locks() === '1');
+  const interrupted = await startRun('demo-affected');
+  await until('the run to start', async () => (await api('GET', `/runs/${interrupted}`)).state === 'RUNNING');
+  compose('kill', '-s', 'KILL', 'worker');
+  const midRun = await api('GET', `/runs/${interrupted}`);
+  assert(midRun.state === 'RUNNING' && midRun.results.length === 0, 'the killed worker leaves a RUNNING run with nothing published');
+  compose(...sql('source-postgres', 'source_admin', 'retail', "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE query LIKE '%pg_sleep(30)%' AND pid <> pg_backend_pid()"));
+  lock.kill();
+  // Stands in for waiting out the 120 s lease.
+  compose(...sql('control-db', 'dataguard_owner', 'dataguard', `UPDATE runs SET lease_until = now() WHERE id = '${interrupted}'`));
+  compose('up', '-d', '--wait', '--no-deps', 'worker');
+  const resumed = await finished(interrupted);
+  assert(resumed.outcome === 'FAIL' && resumed.attemptCount === 2 && resumed.results.length === 13 && resumed.incidents.length === 4, 'after lease expiry another worker completes it once, on attempt 2');
 
   step('source outage');
   compose('stop', 'source-mongodb');

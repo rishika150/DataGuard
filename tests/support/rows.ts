@@ -35,6 +35,10 @@ export function side(scope: SideScope, specs: RowSpec[], extra: Partial<SideStat
     schema: snapshot(scope),
     schemaError: null,
     priorSchema: null,
+    // Mongo-like: the collection sample cannot speak for the batch, so the batch has its own.
+    batchSchema: scope === 'DOWNSTREAM' ? snapshot(scope) : null,
+    batchSchemaError: null,
+    priorBatchSchema: null,
     batch: builder.finish(overflow, 1),
     batchError: null,
     maxRows: 100_000,
@@ -50,7 +54,10 @@ export function snapshot(scope: SideScope, change: (types: Record<string, string
   return {
     fields,
     fingerprint: fingerprint(fields),
-    sampling: { method: 'INFORMATION_SCHEMA', inferred: false, sampleSize: null, sampleLimit: null, note: '' },
+    sampling:
+      scope === 'REFERENCE'
+        ? { method: 'INFORMATION_SCHEMA', inferred: false, sampleSize: null, sampleLimit: null, note: '' }
+        : { method: 'BOUNDED_SAMPLE', inferred: true, sampleSize: 200, sampleLimit: 200, note: '' },
   };
 }
 

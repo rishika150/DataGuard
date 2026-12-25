@@ -27,9 +27,14 @@ export interface SideState {
   scope: SideScope;
   mapping: SideMapping;
   health: HealthResult;
+  /** Whole relation or collection. Speaks for a given batch only when the source declares its schema. */
   schema: SchemaSnapshot | null;
   schemaError: SourceErrorCode | null;
   priorSchema: SchemaSnapshot | null;
+  /** Bounded sample of the scoped batch; null when the source declares its schema. */
+  batchSchema: SchemaSnapshot | null;
+  batchSchemaError: SourceErrorCode | null;
+  priorBatchSchema: SchemaSnapshot | null;
   batch: CanonicalBatch | null;
   batchError: SourceErrorCode | null;
   maxRows: number;
@@ -80,63 +85,99 @@ function connectivity(s: SideState): Finding {
     : { status: 'ERROR', summary: `${LABEL[s.scope]} source is unavailable (${s.health.errorCode ?? 'UNKNOWN'})`, metrics };
 }
 
+type Coverage = 'FULL' | 'PARTIAL' | 'EMPTY' | 'NONE';
+
+/** How much of the scoped batch was inspected row by row. */
+function coverageOf(s: SideState): Coverage {
+  if (!s.batch) return 'NONE';
+  if (s.batch.overflow) return 'PARTIAL';
+  return s.batch.rows.length === 0 ? 'EMPTY' : 'FULL';
+}
+
+/**
+ * Two levels of evidence: metadata that governs the batch (a declared catalog, or a sample of this batch), and the
+ * batch's own rows. A violation seen at either level is a FAIL. Anything better than INCONCLUSIVE needs every row.
+ */
 function schemaContract(s: SideState): Finding {
   const label = LABEL[s.scope];
   if (!s.health.ok) return inconclusive(`${label} source is unavailable, so its schema was not inspected`);
-  if (!s.schema) return { status: 'ERROR', summary: `${label} schema could not be read (${s.schemaError ?? 'UNKNOWN'})` };
-  const { fields, sampling } = s.schema;
-  if (sampling.inferred && fields.length === 0) {
-    return { ...inconclusive(`${label} collection has no documents to sample`), details: { sampling } };
-  }
-  const byName = new Map(fields.map((f) => [f.name, f]));
+  const declared = s.schema && !s.schema.sampling.inferred ? s.schema : null;
+  // A collection-wide sample mixes batches, so it is reported but never judged against this batch.
+  const governing = declared ?? s.batchSchema;
+  const byName = new Map((governing?.fields ?? []).map((f) => [f.name, f]));
+  const hasMetadata = byName.size > 0;
+  const coverage = coverageOf(s);
   const missing = new Set<string>();
   const typeChanged: Record<string, { expected: string; observed: string[] }> = {};
   for (const canonical of CANONICAL_FIELDS) {
     const { field, type } = s.mapping.fields[canonical];
-    // The scoped batch is checked in full; the sample or catalog alone could miss a bad document.
-    const census = s.batch && s.batch.rows.length > 0 ? s.batch.observedTypes[canonical] : null;
+    const census = s.batch?.observedTypes[canonical] ?? {};
     const found = byName.get(field);
-    if (!found || (census?.missing ?? 0) > 0) missing.add(field);
-    const observed = new Set<string>([...(found?.types ?? []), ...Object.keys(census ?? {})]);
+    if ((hasMetadata && !found) || (census.missing ?? 0) > 0) missing.add(field);
+    const observed = new Set<string>([...(found?.types ?? []), ...Object.keys(census)]);
     observed.delete('missing');
     observed.delete('null');
     if ([...observed].some((t) => t !== type)) typeChanged[field] = { expected: type, observed: [...observed].sort() };
   }
   const known = new Set(CANONICAL_FIELDS.map((c) => s.mapping.fields[c].field));
-  const additional = fields.filter((f) => !known.has(f.name)).map((f) => f.name);
-  const drift = driftBetween(s.priorSchema, s.schema);
+  const additional = [...byName.keys()].filter((name) => !known.has(name));
+  const drift = governing && hasMetadata ? driftBetween(declared ? s.priorSchema : s.priorBatchSchema, governing) : null;
+  const collectionDrift = !declared && s.schema ? driftBetween(s.priorSchema, s.schema) : null;
   const changed = Object.keys(typeChanged).length;
+  const rowsChecked = rowsOf(s).length;
   const metrics = {
     requiredFields: CANONICAL_FIELDS.length,
     missingFields: missing.size,
     typeMismatches: changed,
     additionalFields: additional.length,
     driftDetected: drift !== null,
-    inferredFromSample: sampling.inferred,
-    sampleSize: sampling.sampleSize,
+    collectionDriftDetected: collectionDrift !== null,
+    metadataLevel: declared ? 'DECLARED_CATALOG' : governing ? 'BATCH_SAMPLE' : 'NONE',
+    sampleSize: governing?.sampling.sampleSize ?? null,
+    batchCoverage: coverage,
+    batchRowsChecked: rowsChecked,
   };
   const details = {
     missing: [...missing],
     typeChanged,
     additional: additional.slice(0, EVIDENCE_CAP),
     drift,
-    sampling,
-    fingerprint: s.schema.fingerprint,
+    collectionDrift,
+    sampling: governing?.sampling ?? null,
+    fingerprint: governing?.fingerprint ?? null,
   };
-  if (missing.size || changed || (additional.length && !s.mapping.allowAdditionalFields)) {
+  const forbidden = s.mapping.allowAdditionalFields ? 0 : additional.length;
+  if (missing.size || changed || forbidden) {
     const parts = [
       missing.size && `${missing.size} required field(s) missing`,
       changed && `${changed} field type(s) differ from the contract`,
-      additional.length && !s.mapping.allowAdditionalFields && `${additional.length} field(s) not permitted by the contract`,
+      forbidden && `${forbidden} field(s) not permitted by the contract`,
     ].filter(Boolean);
-    return { status: 'FAIL', summary: `${label} schema: ${parts.join('; ')}`, metrics, details };
+    const partial = coverage === 'FULL' ? '' : '. The batch was not fully checked, so there may be more';
+    return { status: 'FAIL', summary: `${label} schema: ${parts.join('; ')}${partial}`, metrics, details };
   }
+  if (!governing) {
+    const code = (s.schema ? s.batchSchemaError : s.schemaError) ?? 'UNKNOWN';
+    return { status: 'ERROR', summary: `${label} schema could not be read (${code})`, metrics, details };
+  }
+  if (coverage !== 'FULL') {
+    const metadata = !hasMetadata
+      ? ''
+      : declared
+        ? `${label} catalog metadata matches the contract, but the batch was not verified: `
+        : `${n(governing.sampling.sampleSize ?? 0)} sampled ${label.toLowerCase()} documents match the contract, but the batch was not verified: `;
+    const reason = rowsUnavailable(s) ?? `${label} batch has no rows to check`;
+    return { status: 'INCONCLUSIVE', summary: metadata + reason, metrics, details };
+  }
+  const verified = declared
+    ? `${label} schema matches the contract in the catalog and in all ${n(rowsChecked)} batch rows`
+    : `${label} required fields match the contract in all ${n(rowsChecked)} batch rows`;
   if (additional.length || drift) {
-    const what = additional.length ? `${additional.length} additional field(s) present` : 'schema changed since the previous snapshot';
-    return { status: 'WARN', summary: `${label} schema satisfies the contract, but ${what}`, metrics, details };
+    const what = additional.length ? `${additional.length} additional field(s) present` : 'the schema changed since the previous snapshot';
+    return { status: 'WARN', summary: `${verified}, but ${what}`, metrics, details };
   }
-  const basis = sampling.inferred ? ` (inferred from ${n(sampling.sampleSize ?? 0)} sampled documents and the scoped batch)` : '';
-  return { status: 'PASS', summary: `${label} schema matches the contract${basis}`, metrics, details };
+  const basis = declared ? '' : `; other fields were sampled from ${n(governing.sampling.sampleSize ?? 0)} of them`;
+  return { status: 'PASS', summary: verified + basis, metrics, details };
 }
 
 export function driftBetween(prior: SchemaSnapshot | null, current: SchemaSnapshot) {

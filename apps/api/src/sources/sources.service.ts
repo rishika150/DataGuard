@@ -47,7 +47,7 @@ export class SourcesService {
     const snapshots = await this.db.query<SchemaSnapshotDto>(
       `SELECT DISTINCT ON (dataset_id) id, dataset_id AS "datasetId", fingerprint, schema_json AS fields,
          sampling_info AS sampling, observed_at AS "observedAt"
-       FROM schema_snapshots WHERE source_id = $1 ORDER BY dataset_id, observed_at DESC, id LIMIT 20`,
+       FROM schema_snapshots WHERE source_id = $1 AND batch_id IS NULL ORDER BY dataset_id, observed_at DESC, id LIMIT 20`,
       [id],
     );
     return { ...this.toDto(row), snapshots };

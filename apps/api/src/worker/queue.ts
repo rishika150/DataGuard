@@ -4,10 +4,12 @@ import { writeAudit } from '../audit/audit';
 import type { EngineResult, RunConfig } from '../checks/engine';
 import { CONFIG, type Config } from '../common/config';
 import { Db, type Queryable } from '../common/db';
-import { freezeConfig } from '../runs/run-config';
+import { errorTag, log } from '../common/logger';
+import { freezeConfig, InvalidConfigurationError } from '../runs/run-config';
 
 export interface ClaimedRun {
   id: string;
+  batch_id: string;
   lease_token: string;
   attempt_count: number;
   max_attempts: number;
@@ -23,57 +25,96 @@ export class StaleLeaseError extends Error {
   }
 }
 
+const SCHEDULE_COOLDOWN_MS = 60_000;
 const SCOPE_TEXT = { REFERENCE: 'reference source', DOWNSTREAM: 'downstream source', CROSS_SOURCE: 'cross-source' } as const;
 
 /** Durable queue on the control database: SKIP LOCKED claims, leases, and fencing by lease_token. */
 @Injectable()
 export class RunQueue {
+  /** Schedules whose processing failed outright, until when. */
+  private readonly cooling = new Map<string, number>();
+
   constructor(
     private readonly db: Db,
     @Inject(CONFIG) private readonly config: Config,
   ) {}
 
   /**
-   * Turns due schedules into queued runs. Missed slots are skipped, not replayed: one run is created for the
-   * due slot and next_due_at moves to the first slot on the same grid that lies in the future.
+   * Turns due schedules into queued runs, each in its own transaction so that one failure cannot affect another.
+   * Missed slots are skipped, not replayed: one run is created for the due slot and next_due_at moves to the first
+   * slot on the same grid that lies in the future. A schedule that cannot produce a run is audited and moved on too,
+   * so it fails at most once per interval.
    */
-  enqueueDue(): Promise<number> {
+  async enqueueDue(): Promise<number> {
+    const now = Date.now();
+    for (const [id, until] of this.cooling) if (until <= now) this.cooling.delete(id);
+    const due = await this.db.query<{ id: string }>(
+      `SELECT id FROM schedules WHERE enabled AND next_due_at <= now() AND NOT (id = ANY($1::uuid[]))
+       ORDER BY next_due_at, id LIMIT 20`,
+      [[...this.cooling.keys()]],
+    );
+    let created = 0;
+    for (const { id } of due) {
+      try {
+        if (await this.enqueueOne(id)) created += 1;
+      } catch (e) {
+        // Not even the failure could be recorded. Leave the slot due, but do not retry it on every tick.
+        this.cooling.set(id, Date.now() + SCHEDULE_COOLDOWN_MS);
+        log.error('schedule could not be processed', { scheduleId: id, error: errorTag(e) });
+      }
+    }
+    return created;
+  }
+
+  private enqueueOne(id: string): Promise<boolean> {
     return this.db.tx(async (q) => {
-      const due = await q.query<{ id: string; dataset_id: string; batch_id: string; next_due_at: string }>(
-        `SELECT id, dataset_id, batch_id, next_due_at FROM schedules
-         WHERE enabled AND next_due_at <= now() ORDER BY next_due_at LIMIT 20 FOR UPDATE SKIP LOCKED`,
+      const [s] = await q.query<{ dataset_id: string; batch_id: string; next_due_at: string }>(
+        `SELECT dataset_id, batch_id, next_due_at FROM schedules
+         WHERE id = $1 AND enabled AND next_due_at <= now() FOR UPDATE SKIP LOCKED`,
+        [id],
       );
-      let created = 0;
-      for (const s of due) {
+      if (!s) return false;
+      const [advance] = await q.query<{ skipped: number }>(
+        `UPDATE schedules s SET next_due_at = o.due + make_interval(secs => o.step * (o.missed + 1))
+         FROM (SELECT id, next_due_at AS due, interval_seconds AS step,
+                 floor(extract(epoch FROM now() - next_due_at) / interval_seconds)::int AS missed
+               FROM schedules WHERE id = $1) o
+         WHERE s.id = o.id RETURNING o.missed AS skipped`,
+        [id],
+      );
+      await q.query('SAVEPOINT create_run');
+      try {
         const frozen = await freezeConfig(q, s.dataset_id, s.batch_id);
-        if (!frozen) continue;
+        if (!frozen) throw new InvalidConfigurationError();
         const [run] = await q.query<{ id: string }>(
           `INSERT INTO runs (dataset_id, batch_id, trigger, schedule_id, scheduled_for, as_of, config_snapshot)
            VALUES ($1, $2, 'SCHEDULED', $3, $4, $5, $6)
            ON CONFLICT (schedule_id, scheduled_for) DO NOTHING RETURNING id`,
-          [s.dataset_id, s.batch_id, s.id, s.next_due_at, frozen.asOf, frozen.config],
+          [s.dataset_id, s.batch_id, id, s.next_due_at, frozen.asOf, frozen.config],
         );
-        const [advance] = await q.query<{ skipped: number }>(
-          `UPDATE schedules s SET next_due_at = o.due + make_interval(secs => o.step * (o.missed + 1))
-           FROM (SELECT id, next_due_at AS due, interval_seconds AS step,
-                   floor(extract(epoch FROM now() - next_due_at) / interval_seconds)::int AS missed
-                 FROM schedules WHERE id = $1) o
-           WHERE s.id = o.id RETURNING o.missed AS skipped`,
-          [s.id],
-        );
-        if (run) {
-          created += 1;
-          const skipped = advance?.skipped ?? 0;
-          await writeAudit(q, {
-            actorId: null,
-            action: 'RUN_SCHEDULED',
-            entityType: 'RUN',
-            entityId: run.id,
-            summary: `Scheduled run queued for ${frozen.config.batchCode}${skipped ? `; ${skipped} missed slot(s) skipped` : ''}`,
-          });
-        }
+        if (!run) return false;
+        const skipped = advance?.skipped ?? 0;
+        await writeAudit(q, {
+          actorId: null,
+          action: 'RUN_SCHEDULED',
+          entityType: 'RUN',
+          entityId: run.id,
+          summary: `Scheduled run queued for ${frozen.config.batchCode}${skipped ? `; ${skipped} missed slot(s) skipped` : ''}`,
+        });
+        return true;
+      } catch (e) {
+        await q.query('ROLLBACK TO SAVEPOINT create_run');
+        const reason = e instanceof InvalidConfigurationError ? 'its stored configuration is invalid' : 'an internal error occurred';
+        await writeAudit(q, {
+          actorId: null,
+          action: 'SCHEDULE_FAILED',
+          entityType: 'SCHEDULE',
+          entityId: id,
+          summary: `No run was created for the due slot because ${reason}; the next slot will be tried`,
+        });
+        log.error('schedule slot failed', { scheduleId: id, error: errorTag(e) });
+        return false;
       }
-      return created;
     });
   }
 
@@ -100,7 +141,7 @@ export class RunQueue {
          WHERE attempt_count < max_attempts
            AND ((state = 'QUEUED' AND available_at <= now()) OR (state = 'RUNNING' AND lease_until < now()))
          ORDER BY available_at, created_at, id LIMIT 1 FOR UPDATE SKIP LOCKED)
-       RETURNING id, lease_token, attempt_count, max_attempts, as_of, config_snapshot`,
+       RETURNING id, batch_id, lease_token, attempt_count, max_attempts, as_of, config_snapshot`,
       [this.config.LEASE_SECONDS],
     );
     return run ?? null;
@@ -144,17 +185,15 @@ export class RunQueue {
       }
       for (const side of result.sides) {
         await q.query('UPDATE sources SET last_health = $2 WHERE id = $1', [side.sourceId, side.health]);
-        if (side.schema && side.schema.fields.length > 0) {
+        for (const [schema, batchId] of [
+          [side.schema, null],
+          [side.batchSchema, run.batch_id],
+        ] as const) {
+          if (!schema || schema.fields.length === 0) continue;
           await q.query(
-            `INSERT INTO schema_snapshots (source_id, dataset_id, fingerprint, schema_json, sampling_info)
-             VALUES ($1, $2, $3, $4, $5)`,
-            [
-              side.sourceId,
-              run.config_snapshot.datasetId,
-              side.schema.fingerprint,
-              JSON.stringify(side.schema.fields),
-              side.schema.sampling,
-            ],
+            `INSERT INTO schema_snapshots (source_id, dataset_id, batch_id, fingerprint, schema_json, sampling_info)
+             VALUES ($1, $2, $3, $4, $5, $6)`,
+            [side.sourceId, run.config_snapshot.datasetId, batchId, schema.fingerprint, JSON.stringify(schema.fields), schema.sampling],
           );
         }
       }

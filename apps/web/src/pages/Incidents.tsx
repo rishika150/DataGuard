@@ -228,7 +228,7 @@ function Investigations({ incidentId }: { incidentId: string }) {
                       </p>
                       <ResultList results={v.result.results} />
                       {v.result.executedReads.map((r) => (
-                        <figure key={r.source}>
+                        <figure key={r.source + r.text}>
                           <figcaption className="muted small">{label(r.source)}: executed read, values bound separately</figcaption>
                           <pre>{r.text}</pre>
                         </figure>

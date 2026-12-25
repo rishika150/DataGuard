@@ -13,7 +13,8 @@ services:
       retries: 60
   test-mongodb:
     image: mongo:7
-    command: ["mongod", "--wiredTigerCacheSizeGB", "0.5"]
+    # Test commands allow failpoints, which the suite uses to delay reads on the server.
+    command: ["mongod", "--wiredTigerCacheSizeGB", "0.5", "--setParameter", "enableTestCommands=1"]
     environment: { MONGO_INITDB_ROOT_USERNAME: test_admin, MONGO_INITDB_ROOT_PASSWORD: test-only-password }
     ports: ["127.0.0.1:57017:27017"]
     tmpfs: [/data/db, /data/configdb]

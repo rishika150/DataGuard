@@ -14,7 +14,7 @@ import { writeAudit } from '../audit/audit';
 import { Db, paginate } from '../common/db';
 import { conflict, notFound } from '../common/errors';
 import type { Actor } from '../common/http';
-import { freezeConfig } from './run-config';
+import { freezeConfig, InvalidConfigurationError } from './run-config';
 
 export const RUN_FROM = 'runs r JOIN datasets d ON d.id = r.dataset_id JOIN batches b ON b.id = r.batch_id';
 export const RUN_SELECT = `r.id, r.dataset_id AS "datasetId", d.code AS "datasetCode", r.batch_id AS "batchId",
@@ -36,7 +36,10 @@ export class RunsService {
   async create(req: CreateRunRequest, key: string, actor: Actor): Promise<CreateRunResponse> {
     const fingerprint = createHash('sha256').update(`POST /runs|${req.datasetId}|${req.batchId}`.toLowerCase()).digest('hex');
     return this.db.tx(async (q) => {
-      const frozen = await freezeConfig(q, req.datasetId, req.batchId);
+      const frozen = await freezeConfig(q, req.datasetId, req.batchId).catch((e: unknown) => {
+        if (e instanceof InvalidConfigurationError) throw conflict('CONFIGURATION_INVALID', e.message);
+        throw e;
+      });
       if (!frozen) throw notFound('Dataset and batch combination');
       const [created] = await q.query<CreateRunResponse>(
         `INSERT INTO runs (dataset_id, batch_id, trigger, requested_by, idempotency_key, request_fingerprint, as_of, config_snapshot)
