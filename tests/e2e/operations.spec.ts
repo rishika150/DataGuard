@@ -158,3 +158,75 @@ test('pages fit a phone-width screen', async ({ page }) => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
   }
 });
+
+test('the overview shows the newest run, healthy then affected', async ({ page }) => {
+  await signIn(page, 'OPERATOR');
+  const banner = page.getByTestId('banner');
+  await startRun(page, 'demo-healthy');
+  await page.getByRole('link', { name: 'Overview', exact: true }).click();
+  await expect(banner).toContainText('All 13 checks passed');
+  await expect(page.getByTestId('key-coverage')).toHaveText('100.00%');
+  await expect(page.getByRole('img', { name: /10,000 reference rows, 10,000 downstream rows, net difference 0/ })).toBeVisible();
+
+  await startRun(page, 'demo-affected');
+  await page.getByRole('link', { name: 'Overview', exact: true }).click();
+  await expect(banner).toContainText('47 orders need review');
+  await expect(banner).toContainText('30 missing orders, 12 amount mismatches and 5 duplicate IDs.');
+  await expect(page.getByTestId('key-coverage')).toHaveText('99.70%');
+  await expect(page.getByTestId('amount-agreement')).toHaveText('99.88%');
+  await expect(page.getByTestId('sources-reached')).toHaveText('2 / 2');
+  await expect(page.getByRole('img', { name: /net difference −25: −30 missing orders, \+5 excess duplicate rows/ })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Open incidents' }).getByRole('link', { name: /Missing orders/ })).toContainText('30 IDs absent from MongoDB');
+
+  await banner.getByRole('link', { name: 'Review latest run' }).click();
+  await expect(page.getByRole('heading', { name: 'Run of demo-affected' })).toBeVisible();
+  await page.getByRole('button', { name: 'Amount mismatches' }).click();
+  await expect(check(page, 'AMOUNT_MATCH', 'CROSS_SOURCE')).toBeVisible();
+  await expect(check(page, 'KEY_COVERAGE', 'CROSS_SOURCE')).toHaveCount(0);
+});
+
+test('the overview never presents an earlier success as the current state', async ({ page }) => {
+  await signIn(page, 'OPERATOR');
+  await startRun(page, 'demo-healthy');
+  // States that pass too quickly to observe are set on a real answer.
+  let newest: Record<string, unknown> | null = {};
+  await page.route('**/api/v1/dashboard', async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    if (newest === null) Object.assign(body, { recentRuns: [], latestByBatch: [], freshness: [] });
+    else body.recentRuns.unshift({ ...body.recentRuns[0], id: '00000000-0000-4000-8000-000000000000', outcome: null, checksPassed: 0, checksTotal: 0, completedAt: null, durationMs: null, ...newest });
+    await route.fulfill({ response, json: body });
+  });
+  const banner = page.getByTestId('banner');
+  for (const [state, text] of [['QUEUED', 'Run queued'], ['RUNNING', 'Run in progress'], ['FAILED', 'The run did not finish']]) {
+    newest = { state };
+    await page.goto('/');
+    await expect(banner).toContainText(text!);
+    await expect(banner).not.toContainText('passed');
+    await expect(page.getByText('From the previous completed run, demo-healthy')).toBeVisible();
+  }
+  newest = null;
+  await page.goto('/');
+  await expect(banner).toContainText('No runs yet');
+  await expect(page.getByTestId('key-coverage')).toHaveText('n/a');
+  await banner.getByRole('link', { name: 'Start the first run' }).click();
+  await expect(page.getByRole('button', { name: 'Start run' })).toBeVisible();
+});
+
+test('the theme is remembered and the font is served locally', async ({ page }) => {
+  const outside: string[] = [];
+  page.on('request', (r) => {
+    if (new URL(r.url()).origin !== new URL(page.url()).origin && !r.url().startsWith('data:') && page.url() !== 'about:blank') outside.push(r.url());
+  });
+  await signIn(page, 'VIEWER');
+  const theme = () => page.evaluate(() => document.documentElement.dataset.theme);
+  const before = await theme();
+  await page.getByRole('button', { name: /^Use (dark|light) theme$/ }).click();
+  expect(await theme()).not.toBe(before);
+  const chosen = await theme();
+  await page.reload();
+  expect(await theme()).toBe(chosen);
+  expect(await page.evaluate(async () => (await document.fonts.load('14px Inter')).length)).toBe(1);
+  expect((await page.request.get('/licenses/inter-OFL.txt')).ok()).toBe(true);
+  expect(outside).toEqual([]);
+});
