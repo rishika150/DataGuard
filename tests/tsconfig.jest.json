@@ -1,0 +1,4 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "module": "CommonJS", "moduleResolution": "Node10", "isolatedModules": true, "ignoreDeprecations": "5.0" }
+}

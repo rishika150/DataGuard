@@ -1,0 +1,23 @@
+# Throwaway databases for the integration suite: loopback ports, memory-backed storage, fixed test-only passwords.
+name: dataguard-test
+services:
+  test-postgres:
+    image: postgres:16-alpine
+    command: ["postgres", "-c", "fsync=off", "-c", "max_connections=200"]
+    environment: { POSTGRES_USER: test_admin, POSTGRES_PASSWORD: test-only-password, POSTGRES_DB: postgres }
+    ports: ["127.0.0.1:55432:5432"]
+    tmpfs: [/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U test_admin"]
+      interval: 1s
+      retries: 60
+  test-mongodb:
+    image: mongo:7
+    command: ["mongod", "--wiredTigerCacheSizeGB", "0.5"]
+    environment: { MONGO_INITDB_ROOT_USERNAME: test_admin, MONGO_INITDB_ROOT_PASSWORD: test-only-password }
+    ports: ["127.0.0.1:57017:27017"]
+    tmpfs: [/data/db, /data/configdb]
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok || quit(1)"]
+      interval: 2s
+      retries: 40

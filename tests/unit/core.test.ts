@@ -1,0 +1,65 @@
+import { datasetMappingsSchema } from '@dataguard/contracts';
+import { hashPassword, verifyPassword } from '../../apps/api/src/auth/password';
+import { loadConfig } from '../../apps/api/src/common/config';
+import { RateLimiter } from '../../apps/api/src/common/limiter';
+import { log } from '../../apps/api/src/common/logger';
+import { downstreamRows, referenceRows } from '../../apps/api/src/setup/fixtures';
+import { AFFECTED_BATCH, HEALTHY_BATCH, MAPPINGS } from '../../apps/api/src/sources/catalog';
+
+describe('configuration fails closed', () => {
+  const env = { CONTROL_DATABASE_URL: 'postgres://u:hunter2@h/db', JWT_SECRET: 'k'.repeat(32) };
+  test('valid', () => expect(loadConfig(env, 'api').secureCookies).toBe(false));
+  test('https origin turns on secure cookies', () =>
+    expect(loadConfig({ ...env, PUBLIC_ORIGIN: 'https://dg.example.com/' }, 'api')).toMatchObject({ secureCookies: true, origin: 'https://dg.example.com' }));
+  test.each([
+    ['short secret', { JWT_SECRET: 'short' }, /JWT_SECRET/],
+    ['placeholder secret', { JWT_SECRET: `change-me-${'x'.repeat(40)}` }, /JWT_SECRET/],
+    ['public http origin in production', { NODE_ENV: 'production', PUBLIC_ORIGIN: 'http://dg.example.com' }, /https/],
+    ['unimplemented AI provider', { AI_MODE: 'openai' }, /no implemented provider/],
+    ['unknown AI mode', { AI_MODE: 'magic' }, /AI_MODE/],
+    ['lease shorter than the run budget', { LEASE_SECONDS: '60' }, /LEASE_SECONDS/],
+  ])('%s is refused', (_n, extra, message) => expect(() => loadConfig({ ...env, ...extra }, 'api')).toThrow(message));
+  test('errors name keys, never values', () => {
+    expect(() => loadConfig({ ...env, PORT: 'hunter2' }, 'api')).toThrow(/^Invalid configuration: PORT$/);
+  });
+});
+
+test('logs redact connection strings', () => {
+  const write = jest.spyOn(process.stdout, 'write').mockReturnValue(true);
+  log.error('failed postgres://u:hunter2@h/db', { detail: 'mongodb://a:hunter2@h password=hunter2' });
+  const line = String(write.mock.calls[0]?.[0]);
+  write.mockRestore();
+  expect(line).not.toContain('hunter2');
+});
+
+test('passwords are salted and verified', async () => {
+  const [a, b] = await Promise.all([hashPassword('correct horse'), hashPassword('correct horse')]);
+  expect(a).not.toBe(b);
+  expect(await verifyPassword('correct horse', a)).toBe(true);
+  expect(await verifyPassword('wrong horse', a)).toBe(false);
+  expect(await verifyPassword('!', '!')).toBe(false);
+});
+
+test('rate limiter blocks over budget and recovers after the window', () => {
+  let now = 0;
+  const l = new RateLimiter(2, 1000, () => now);
+  expect([l.hit('a'), l.hit('a'), l.hit('a'), l.hit('b')]).toEqual([true, true, false, true]);
+  now = 1001;
+  expect(l.hit('a')).toBe(true);
+});
+
+test('mappings accept only plain identifiers', () => {
+  const bad = structuredClone(MAPPINGS);
+  bad.reference.relation = 'orders"; DROP TABLE x';
+  expect(datasetMappingsSchema.safeParse(MAPPINGS).success).toBe(true);
+  expect(datasetMappingsSchema.safeParse(bad).success).toBe(false);
+});
+
+test('fixtures match the golden table before any engine code runs', () => {
+  expect(downstreamRows(HEALTHY_BATCH)).toEqual(referenceRows(HEALTHY_BATCH));
+  const reference = referenceRows(AFFECTED_BATCH);
+  const downstream = downstreamRows(AFFECTED_BATCH);
+  expect([reference.length, new Set(reference.map((r) => r.order_id)).size]).toEqual([10_000, 10_000]);
+  expect([downstream.length, new Set(downstream.map((r) => r.order_id)).size]).toEqual([9975, 9970]);
+  expect(new Set(downstream.map((r) => r.row_id)).size).toBe(9975);
+});

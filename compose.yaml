@@ -1,0 +1,144 @@
+name: dataguard
+
+x-app: &app
+  image: ${DATAGUARD_IMAGE:-dataguard:local}
+  build: .
+  init: true
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+x-runtime-env: &runtime-env
+  NODE_ENV: production
+  CONTROL_DATABASE_URL: postgres://dataguard_app:${CONTROL_APP_PASSWORD:?run npm run setup:env}@control-db:5432/dataguard
+  SOURCE_POSTGRES_URL: postgres://dataguard_reader:${SOURCE_POSTGRES_READER_PASSWORD:?}@source-postgres:5432/retail
+  SOURCE_MONGODB_URL: mongodb://dataguard_reader:${SOURCE_MONGODB_READER_PASSWORD:?}@source-mongodb:27017/ops
+  AI_MODE: ${AI_MODE:-off}
+
+services:
+  control-db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: dataguard
+      POSTGRES_USER: dataguard_owner
+      POSTGRES_PASSWORD: ${CONTROL_OWNER_PASSWORD:?}
+    volumes: [control-data:/var/lib/postgresql/data]
+    networks: [data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U dataguard_owner -d dataguard"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  source-postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: retail
+      POSTGRES_USER: source_admin
+      POSTGRES_PASSWORD: ${SOURCE_POSTGRES_ADMIN_PASSWORD:?}
+    volumes: [source-postgres-data:/var/lib/postgresql/data]
+    networks: [data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U source_admin -d retail"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  source-mongodb:
+    image: mongo:7
+    restart: unless-stopped
+    command: ["mongod", "--wiredTigerCacheSizeGB", "0.5"]
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: source_admin
+      MONGO_INITDB_ROOT_PASSWORD: ${SOURCE_MONGODB_ADMIN_PASSWORD:?}
+    volumes: [source-mongodb-data:/data/db]
+    networks: [data]
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok || quit(1)"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # Applies migrations, then loads the catalog and initial accounts. Safe to repeat on every start.
+  migrate:
+    <<: *app
+    command: ["node", "apps/api/dist/setup/migrate-main.js"]
+    environment:
+      CONTROL_ADMIN_DATABASE_URL: postgres://dataguard_owner:${CONTROL_OWNER_PASSWORD:?}@control-db:5432/dataguard
+      CONTROL_APP_PASSWORD: ${CONTROL_APP_PASSWORD:?}
+      SEED_ADMIN_EMAIL: ${SEED_ADMIN_EMAIL:?}
+      SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:?}
+      SEED_OPERATOR_EMAIL: ${SEED_OPERATOR_EMAIL:?}
+      SEED_OPERATOR_PASSWORD: ${SEED_OPERATOR_PASSWORD:?}
+      SEED_VIEWER_EMAIL: ${SEED_VIEWER_EMAIL:?}
+      SEED_VIEWER_PASSWORD: ${SEED_VIEWER_PASSWORD:?}
+    networks: [data]
+    depends_on:
+      control-db: { condition: service_healthy }
+
+  # Explicit step: docker compose --profile setup run --rm seed
+  seed:
+    <<: *app
+    profiles: [setup]
+    command: ["node", "apps/api/dist/setup/seed-main.js"]
+    environment:
+      SOURCE_POSTGRES_ADMIN_URL: postgres://source_admin:${SOURCE_POSTGRES_ADMIN_PASSWORD:?}@source-postgres:5432/retail
+      SOURCE_MONGODB_ADMIN_URL: mongodb://source_admin:${SOURCE_MONGODB_ADMIN_PASSWORD:?}@source-mongodb:27017/?authSource=admin
+      SOURCE_MONGODB_DATABASE: ops
+      SOURCE_POSTGRES_READER_PASSWORD: ${SOURCE_POSTGRES_READER_PASSWORD:?}
+      SOURCE_MONGODB_READER_PASSWORD: ${SOURCE_MONGODB_READER_PASSWORD:?}
+    networks: [data]
+    depends_on:
+      source-postgres: { condition: service_healthy }
+      source-mongodb: { condition: service_healthy }
+
+  api:
+    <<: *app
+    restart: unless-stopped
+    environment:
+      <<: *runtime-env
+      PORT: 8080
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-http://localhost:8080}
+      JWT_SECRET: ${JWT_SECRET:?}
+      DEMO_MODE: ${DEMO_MODE:-false}
+    # The only published port, and only on loopback.
+    ports: ["127.0.0.1:${APP_PORT:-8080}:8080"]
+    networks: [data, edge]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      source-postgres: { condition: service_healthy }
+      source-mongodb: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/health/ready').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  worker:
+    <<: *app
+    restart: unless-stopped
+    command: ["node", "apps/api/dist/worker-main.js"]
+    environment: *runtime-env
+    networks: [data]
+    stop_grace_period: 30s
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      source-postgres: { condition: service_healthy }
+      source-mongodb: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "node", "apps/api/dist/worker-health.js"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+networks:
+  data:
+    internal: true
+  edge:
+
+volumes:
+  control-data:
+  source-postgres-data:
+  source-mongodb-data:
