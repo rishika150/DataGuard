@@ -4,17 +4,17 @@ Local measurements on one machine, written by `npm run benchmark`. They do not p
 
 | Records per source | Read per run | Runs | Median | P95 | Min | Max | Errors |
 |---:|---:|---:|---:|---:|---:|---:|---:|
-| 10,000 | 20,000 | 20 | 73.5 ms | 93 ms | 69 ms | 94 ms | 0 |
-| 50,000 | 100,000 | 20 | 367.5 ms | 388 ms | 347 ms | 390 ms | 0 |
-| 100,000 | 200,000 | 20 | 752 ms | 764 ms | 735 ms | 767 ms | 0 |
+| 10,000 | 20,000 | 20 | 72 ms | 95 ms | 70 ms | 97 ms | 0 |
+| 50,000 | 100,000 | 20 | 372 ms | 396 ms | 347 ms | 404 ms | 0 |
+| 100,000 | 200,000 | 20 | 761.5 ms | 778 ms | 735 ms | 779 ms | 0 |
 
 Where the time goes (median / P95, ms), and memory:
 
-| Records per source | PostgreSQL read | MongoDB read | Validation | Worker peak memory |
-|---:|---:|---:|---:|---:|
-| 10,000 | 44 / 47 | 61 / 82 | 7.6 / 10.6 | 300.8 MiB |
-| 50,000 | 156.5 / 163 | 319.5 / 335 | 41.7 / 49.6 | 411.4 MiB |
-| 100,000 | 315.5 / 341 | 633 / 644 | 112.7 / 138.4 | 540.2 MiB |
+| Records per source | PostgreSQL read | MongoDB read | PostgreSQL ping | MongoDB ping | Rule evaluation | Worker peak memory |
+|---:|---:|---:|---:|---:|---:|---:|
+| 10,000 | 44 / 63 | 61 / 82 | 0.6 / 0.9 | 0.4 / 0.8 | 6.7 / 10.3 | 298.2 MiB |
+| 50,000 | 158.5 / 171 | 321.5 / 344 | 0.5 / 1 | 0.5 / 0.8 | 45.2 / 51.2 | 405.6 MiB |
+| 100,000 | 313.5 / 330 | 638.5 / 649 | 0.4 / 1.2 | 0.5 / 0.7 | 120 / 123.2 | 501.3 MiB |
 
 ## Row cap
 - **100,000 per source:** every row was compared in all 22 runs.
@@ -25,7 +25,9 @@ Where the time goes (median / P95, ms), and memory:
 - 2 warm-up runs per size are left out of the timings but count towards errors and peak memory.
 - **Execution** runs from claim to committed results, from the worker's log timestamps. Time spent queued is excluded.
 - **Read** covers fetching and converting one batch. Both sources are read at the same time in one process, so the two figures overlap and must not be added.
-- **Validation** is the sum of the check durations stored with the results.
+- **Ping** is the round trip of the connectivity probe before each read, stored to 0.1 ms.
+- **Rule evaluation** is the sum of the 13 check durations stored with the results, measured on the monotonic clock. It contains no source access. Reports before 2026-12-26 added the ping latencies to this figure, so the two are not comparable.
+- The remainder of the execution time is schema discovery, waiting between steps and writing the results; it is not measured separately.
 - **Peak memory** is the worker process's highest resident size (VmHWM). Databases are not included.
 - **P95** is the nearest-rank value of 20 runs.
 - An error is any run that failed, retried or gave a wrong result. Every thousandth amount differs, so each run has a known answer.
@@ -34,5 +36,5 @@ Where the time goes (median / P95, ms), and memory:
 - Apple M5, 10 cores, 24 GiB; Darwin 25.5.0 arm64
 - Docker 29.6.1 with 10 CPUs and 7.8 GiB; no container limits
 - Node v22.24.0, PostgreSQL 16.16 (shared_buffers 128MB), MongoDB 7.0.50 (cache 0.5 GB)
-- 6 other containers were running; load average at the start was 2.9
-- Commit `48cf4c6abd675c3afdcec0470e22c8e20f649367`, 2026-12-25T16:52:40.905Z
+- 6 other containers were running; load average at the start was 5.2
+- Commit `0107e801ef1178ba6695ae76486458a2b2c8d2fe`, 2026-12-25T22:22:20.253Z

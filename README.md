@@ -68,9 +68,9 @@ To run parts separately: `npm run test:unit`, `npm run verify:stack`, or `npm ru
 
 | Records per source | Median | P95 |
 |---:|---:|---:|
-| 10,000 | 73.5 ms | 93 ms |
-| 50,000 | 367.5 ms | 388 ms |
-| 100,000 | 752 ms | 764 ms |
+| 10,000 | 72 ms | 95 ms |
+| 50,000 | 372 ms | 396 ms |
+| 100,000 | 761.5 ms | 778 ms |
 
 These are local figures, not a prediction for other environments. The [full report](docs/benchmarks/REPORT.md) covers read time, memory, method and hardware.
 

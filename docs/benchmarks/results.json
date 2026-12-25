@@ -1,7 +1,7 @@
 {
-  "finishedAt": "2026-12-25T16:52:40.905Z",
+  "finishedAt": "2026-12-25T22:22:20.253Z",
   "environment": {
-    "commit": "48cf4c6abd675c3afdcec0470e22c8e20f649367",
+    "commit": "0107e801ef1178ba6695ae76486458a2b2c8d2fe",
     "workingTreeClean": true,
     "host": {
       "cpu": "Apple M5",
@@ -16,7 +16,7 @@
       "memoryGiB": 7.8
     },
     "otherRunningContainers": 6,
-    "loadAverage1m": 2.9,
+    "loadAverage1m": 5.2,
     "runtime": {
       "node": "v22.24.0",
       "postgres": "16.16",
@@ -34,54 +34,208 @@
       "warmupRuns": 2,
       "measuredRuns": 20,
       "executionMs": {
-        "median": 73.5,
-        "p95": 93,
-        "min": 69,
-        "max": 94
+        "median": 72,
+        "p95": 95,
+        "min": 70,
+        "max": 97
       },
       "databaseReadMs": {
         "postgres": {
           "median": 44,
-          "p95": 47,
-          "min": 41,
-          "max": 48
+          "p95": 63,
+          "min": 43,
+          "max": 64
         },
         "mongodb": {
           "median": 61,
           "p95": 82,
-          "min": 58,
-          "max": 83
+          "min": 59,
+          "max": 84
+        }
+      },
+      "connectivityLatencyMs": {
+        "postgres": {
+          "median": 0.6,
+          "p95": 0.9,
+          "min": 0.3,
+          "max": 1.4
+        },
+        "mongodb": {
+          "median": 0.4,
+          "p95": 0.8,
+          "min": 0.3,
+          "max": 0.8
         }
       },
       "validationMs": {
-        "median": 7.6,
-        "p95": 10.6,
-        "min": 6.4,
-        "max": 12.6
+        "median": 6.7,
+        "p95": 10.3,
+        "min": 5.6,
+        "max": 10.6
       },
-      "workerPeakMemoryMiB": 300.8,
+      "workerPeakMemoryMiB": 298.2,
       "errors": 0,
-      "samplesMs": [
-        78,
-        78,
-        71,
-        69,
-        94,
-        81,
-        74,
-        69,
-        69,
-        70,
-        93,
-        72,
-        74,
-        71,
-        72,
-        72,
-        80,
-        74,
-        74,
-        73
+      "samples": [
+        {
+          "executionMs": 83,
+          "postgresReadMs": 50,
+          "mongodbReadMs": 67,
+          "postgresLatencyMs": 0.5,
+          "mongodbLatencyMs": 0.8,
+          "validationMs": 10.621
+        },
+        {
+          "executionMs": 73,
+          "postgresReadMs": 45,
+          "mongodbReadMs": 61,
+          "postgresLatencyMs": 0.8,
+          "mongodbLatencyMs": 0.4,
+          "validationMs": 6.829
+        },
+        {
+          "executionMs": 72,
+          "postgresReadMs": 43,
+          "mongodbReadMs": 60,
+          "postgresLatencyMs": 0.8,
+          "mongodbLatencyMs": 0.3,
+          "validationMs": 6.755
+        },
+        {
+          "executionMs": 95,
+          "postgresReadMs": 63,
+          "mongodbReadMs": 82,
+          "postgresLatencyMs": 0.3,
+          "mongodbLatencyMs": 0.4,
+          "validationMs": 8.171
+        },
+        {
+          "executionMs": 79,
+          "postgresReadMs": 45,
+          "mongodbReadMs": 62,
+          "postgresLatencyMs": 0.4,
+          "mongodbLatencyMs": 0.5,
+          "validationMs": 10.344
+        },
+        {
+          "executionMs": 75,
+          "postgresReadMs": 45,
+          "mongodbReadMs": 63,
+          "postgresLatencyMs": 0.9,
+          "mongodbLatencyMs": 0.4,
+          "validationMs": 6.684
+        },
+        {
+          "executionMs": 73,
+          "postgresReadMs": 45,
+          "mongodbReadMs": 62,
+          "postgresLatencyMs": 0.3,
+          "mongodbLatencyMs": 0.6,
+          "validationMs": 6.857
+        },
+        {
+          "executionMs": 72,
+          "postgresReadMs": 43,
+          "mongodbReadMs": 60,
+          "postgresLatencyMs": 0.7,
+          "mongodbLatencyMs": 0.4,
+          "validationMs": 6.703
+        },
+        {
+          "executionMs": 72,
+          "postgresReadMs": 44,
+          "mongodbReadMs": 61,
+          "postgresLatencyMs": 0.3,
+          "mongodbLatencyMs": 0.4,
+          "validationMs": 6.83
+        },
+        {
+          "executionMs": 97,
+          "postgresReadMs": 64,
+          "mongodbReadMs": 84,
+          "postgresLatencyMs": 0.6,
+          "mongodbLatencyMs": 0.3,
+          "validationMs": 7.806
+        },
+        {
+          "executionMs": 71,
+          "postgresReadMs": 43,
+          "mongodbReadMs": 60,
+          "postgresLatencyMs": 0.9,
+          "mongodbLatencyMs": 0.4,
+          "validationMs": 6.828
+        },
+        {
+          "executionMs": 71,
+          "postgresReadMs": 43,
+          "mongodbReadMs": 60,
+          "postgresLatencyMs": 0.7,
+          "mongodbLatencyMs": 0.4,
+          "validationMs": 6.619
+        },
+        {
+          "executionMs": 71,
+          "postgresReadMs": 44,
+          "mongodbReadMs": 60,
+          "postgresLatencyMs": 0.3,
+          "mongodbLatencyMs": 0.5,
+          "validationMs": 5.686
+        },
+        {
+          "executionMs": 72,
+          "postgresReadMs": 44,
+          "mongodbReadMs": 61,
+          "postgresLatencyMs": 0.7,
+          "mongodbLatencyMs": 0.3,
+          "validationMs": 6.647
+        },
+        {
+          "executionMs": 93,
+          "postgresReadMs": 43,
+          "mongodbReadMs": 82,
+          "postgresLatencyMs": 0.3,
+          "mongodbLatencyMs": 0.4,
+          "validationMs": 7.136
+        },
+        {
+          "executionMs": 75,
+          "postgresReadMs": 46,
+          "mongodbReadMs": 63,
+          "postgresLatencyMs": 1.4,
+          "mongodbLatencyMs": 0.8,
+          "validationMs": 5.959
+        },
+        {
+          "executionMs": 70,
+          "postgresReadMs": 43,
+          "mongodbReadMs": 59,
+          "postgresLatencyMs": 0.6,
+          "mongodbLatencyMs": 0.3,
+          "validationMs": 6.728
+        },
+        {
+          "executionMs": 70,
+          "postgresReadMs": 43,
+          "mongodbReadMs": 59,
+          "postgresLatencyMs": 0.3,
+          "mongodbLatencyMs": 0.4,
+          "validationMs": 6.636
+        },
+        {
+          "executionMs": 70,
+          "postgresReadMs": 43,
+          "mongodbReadMs": 60,
+          "postgresLatencyMs": 0.6,
+          "mongodbLatencyMs": 0.3,
+          "validationMs": 5.635
+        },
+        {
+          "executionMs": 71,
+          "postgresReadMs": 44,
+          "mongodbReadMs": 60,
+          "postgresLatencyMs": 0.6,
+          "mongodbLatencyMs": 0.3,
+          "validationMs": 6.701
+        }
       ]
     },
     {
@@ -90,54 +244,208 @@
       "warmupRuns": 2,
       "measuredRuns": 20,
       "executionMs": {
-        "median": 367.5,
-        "p95": 388,
+        "median": 372,
+        "p95": 396,
         "min": 347,
-        "max": 390
+        "max": 404
       },
       "databaseReadMs": {
         "postgres": {
-          "median": 156.5,
-          "p95": 163,
+          "median": 158.5,
+          "p95": 171,
           "min": 153,
-          "max": 185
+          "max": 171
         },
         "mongodb": {
-          "median": 319.5,
-          "p95": 335,
+          "median": 321.5,
+          "p95": 344,
           "min": 301,
-          "max": 335
+          "max": 353
+        }
+      },
+      "connectivityLatencyMs": {
+        "postgres": {
+          "median": 0.5,
+          "p95": 1,
+          "min": 0.3,
+          "max": 1.1
+        },
+        "mongodb": {
+          "median": 0.5,
+          "p95": 0.8,
+          "min": 0.3,
+          "max": 0.8
         }
       },
       "validationMs": {
-        "median": 41.7,
-        "p95": 49.6,
-        "min": 38.1,
-        "max": 50.8
+        "median": 45.2,
+        "p95": 51.2,
+        "min": 41.2,
+        "max": 55.4
       },
-      "workerPeakMemoryMiB": 411.4,
+      "workerPeakMemoryMiB": 405.6,
       "errors": 0,
-      "samplesMs": [
-        388,
-        375,
-        350,
-        373,
-        360,
-        380,
-        349,
-        379,
-        372,
-        349,
-        362,
-        376,
-        347,
-        364,
-        371,
-        363,
-        355,
-        390,
-        352,
-        377
+      "samples": [
+        {
+          "executionMs": 388,
+          "postgresReadMs": 160,
+          "mongodbReadMs": 327,
+          "postgresLatencyMs": 0.5,
+          "mongodbLatencyMs": 0.8,
+          "validationMs": 55.364
+        },
+        {
+          "executionMs": 351,
+          "postgresReadMs": 158,
+          "mongodbReadMs": 305,
+          "postgresLatencyMs": 1,
+          "mongodbLatencyMs": 0.4,
+          "validationMs": 41.208
+        },
+        {
+          "executionMs": 382,
+          "postgresReadMs": 159,
+          "mongodbReadMs": 329,
+          "postgresLatencyMs": 0.7,
+          "mongodbLatencyMs": 0.3,
+          "validationMs": 47.304
+        },
+        {
+          "executionMs": 370,
+          "postgresReadMs": 153,
+          "mongodbReadMs": 313,
+          "postgresLatencyMs": 0.4,
+          "mongodbLatencyMs": 0.6,
+          "validationMs": 51.209
+        },
+        {
+          "executionMs": 369,
+          "postgresReadMs": 168,
+          "mongodbReadMs": 318,
+          "postgresLatencyMs": 0.4,
+          "mongodbLatencyMs": 0.7,
+          "validationMs": 46.076
+        },
+        {
+          "executionMs": 365,
+          "postgresReadMs": 171,
+          "mongodbReadMs": 317,
+          "postgresLatencyMs": 0.7,
+          "mongodbLatencyMs": 0.3,
+          "validationMs": 44.403
+        },
+        {
+          "executionMs": 379,
+          "postgresReadMs": 154,
+          "mongodbReadMs": 326,
+          "postgresLatencyMs": 0.4,
+          "mongodbLatencyMs": 0.6,
+          "validationMs": 46.343
+        },
+        {
+          "executionMs": 357,
+          "postgresReadMs": 159,
+          "mongodbReadMs": 307,
+          "postgresLatencyMs": 1.1,
+          "mongodbLatencyMs": 0.5,
+          "validationMs": 45.197
+        },
+        {
+          "executionMs": 379,
+          "postgresReadMs": 156,
+          "mongodbReadMs": 330,
+          "postgresLatencyMs": 0.7,
+          "mongodbLatencyMs": 0.3,
+          "validationMs": 43.547
+        },
+        {
+          "executionMs": 347,
+          "postgresReadMs": 155,
+          "mongodbReadMs": 301,
+          "postgresLatencyMs": 0.8,
+          "mongodbLatencyMs": 0.4,
+          "validationMs": 41.701
+        },
+        {
+          "executionMs": 373,
+          "postgresReadMs": 171,
+          "mongodbReadMs": 320,
+          "postgresLatencyMs": 0.3,
+          "mongodbLatencyMs": 0.5,
+          "validationMs": 44.585
+        },
+        {
+          "executionMs": 371,
+          "postgresReadMs": 157,
+          "mongodbReadMs": 323,
+          "postgresLatencyMs": 0.6,
+          "mongodbLatencyMs": 0.8,
+          "validationMs": 43.451
+        },
+        {
+          "executionMs": 393,
+          "postgresReadMs": 156,
+          "mongodbReadMs": 338,
+          "postgresLatencyMs": 0.4,
+          "mongodbLatencyMs": 0.6,
+          "validationMs": 48.117
+        },
+        {
+          "executionMs": 396,
+          "postgresReadMs": 167,
+          "mongodbReadMs": 344,
+          "postgresLatencyMs": 0.4,
+          "mongodbLatencyMs": 0.5,
+          "validationMs": 47.99
+        },
+        {
+          "executionMs": 404,
+          "postgresReadMs": 164,
+          "mongodbReadMs": 353,
+          "postgresLatencyMs": 0.4,
+          "mongodbLatencyMs": 0.5,
+          "validationMs": 46.315
+        },
+        {
+          "executionMs": 366,
+          "postgresReadMs": 162,
+          "mongodbReadMs": 313,
+          "postgresLatencyMs": 0.4,
+          "mongodbLatencyMs": 0.5,
+          "validationMs": 47.406
+        },
+        {
+          "executionMs": 386,
+          "postgresReadMs": 159,
+          "mongodbReadMs": 336,
+          "postgresLatencyMs": 0.7,
+          "mongodbLatencyMs": 0.4,
+          "validationMs": 44.365
+        },
+        {
+          "executionMs": 375,
+          "postgresReadMs": 153,
+          "mongodbReadMs": 323,
+          "postgresLatencyMs": 0.9,
+          "mongodbLatencyMs": 0.4,
+          "validationMs": 45.249
+        },
+        {
+          "executionMs": 353,
+          "postgresReadMs": 157,
+          "mongodbReadMs": 303,
+          "postgresLatencyMs": 0.4,
+          "mongodbLatencyMs": 0.5,
+          "validationMs": 44.822
+        },
+        {
+          "executionMs": 363,
+          "postgresReadMs": 154,
+          "mongodbReadMs": 314,
+          "postgresLatencyMs": 0.3,
+          "mongodbLatencyMs": 0.4,
+          "validationMs": 44.067
+        }
       ]
     },
     {
@@ -146,54 +454,208 @@
       "warmupRuns": 2,
       "measuredRuns": 20,
       "executionMs": {
-        "median": 752,
-        "p95": 764,
+        "median": 761.5,
+        "p95": 778,
         "min": 735,
-        "max": 767
+        "max": 779
       },
       "databaseReadMs": {
         "postgres": {
-          "median": 315.5,
-          "p95": 341,
-          "min": 290,
-          "max": 369
+          "median": 313.5,
+          "p95": 330,
+          "min": 295,
+          "max": 331
         },
         "mongodb": {
-          "median": 633,
-          "p95": 644,
-          "min": 612,
-          "max": 645
+          "median": 638.5,
+          "p95": 649,
+          "min": 609,
+          "max": 653
+        }
+      },
+      "connectivityLatencyMs": {
+        "postgres": {
+          "median": 0.4,
+          "p95": 1.2,
+          "min": 0.4,
+          "max": 1.2
+        },
+        "mongodb": {
+          "median": 0.5,
+          "p95": 0.7,
+          "min": 0.4,
+          "max": 0.8
         }
       },
       "validationMs": {
-        "median": 112.7,
-        "p95": 138.4,
-        "min": 103.5,
-        "max": 142.4
+        "median": 120,
+        "p95": 123.2,
+        "min": 106.7,
+        "max": 124.4
       },
-      "workerPeakMemoryMiB": 540.2,
+      "workerPeakMemoryMiB": 501.3,
       "errors": 0,
-      "samplesMs": [
-        764,
-        755,
-        757,
-        751,
-        744,
-        755,
-        755,
-        752,
-        767,
-        735,
-        754,
-        748,
-        746,
-        752,
-        744,
-        740,
-        736,
-        739,
-        761,
-        753
+      "samples": [
+        {
+          "executionMs": 756,
+          "postgresReadMs": 319,
+          "mongodbReadMs": 635,
+          "postgresLatencyMs": 1.2,
+          "mongodbLatencyMs": 0.6,
+          "validationMs": 115.638
+        },
+        {
+          "executionMs": 770,
+          "postgresReadMs": 300,
+          "mongodbReadMs": 639,
+          "postgresLatencyMs": 0.4,
+          "mongodbLatencyMs": 0.7,
+          "validationMs": 123.247
+        },
+        {
+          "executionMs": 763,
+          "postgresReadMs": 318,
+          "mongodbReadMs": 640,
+          "postgresLatencyMs": 0.4,
+          "mongodbLatencyMs": 0.7,
+          "validationMs": 114.844
+        },
+        {
+          "executionMs": 762,
+          "postgresReadMs": 310,
+          "mongodbReadMs": 638,
+          "postgresLatencyMs": 0.4,
+          "mongodbLatencyMs": 0.5,
+          "validationMs": 119.435
+        },
+        {
+          "executionMs": 779,
+          "postgresReadMs": 295,
+          "mongodbReadMs": 653,
+          "postgresLatencyMs": 0.4,
+          "mongodbLatencyMs": 0.6,
+          "validationMs": 120.314
+        },
+        {
+          "executionMs": 766,
+          "postgresReadMs": 313,
+          "mongodbReadMs": 640,
+          "postgresLatencyMs": 0.4,
+          "mongodbLatencyMs": 0.6,
+          "validationMs": 120.613
+        },
+        {
+          "executionMs": 745,
+          "postgresReadMs": 309,
+          "mongodbReadMs": 619,
+          "postgresLatencyMs": 0.8,
+          "mongodbLatencyMs": 0.4,
+          "validationMs": 120.828
+        },
+        {
+          "executionMs": 778,
+          "postgresReadMs": 331,
+          "mongodbReadMs": 648,
+          "postgresLatencyMs": 0.4,
+          "mongodbLatencyMs": 0.6,
+          "validationMs": 124.399
+        },
+        {
+          "executionMs": 758,
+          "postgresReadMs": 315,
+          "mongodbReadMs": 633,
+          "postgresLatencyMs": 0.9,
+          "mongodbLatencyMs": 0.5,
+          "validationMs": 119.974
+        },
+        {
+          "executionMs": 775,
+          "postgresReadMs": 300,
+          "mongodbReadMs": 649,
+          "postgresLatencyMs": 0.9,
+          "mongodbLatencyMs": 0.4,
+          "validationMs": 120.807
+        },
+        {
+          "executionMs": 735,
+          "postgresReadMs": 323,
+          "mongodbReadMs": 618,
+          "postgresLatencyMs": 0.4,
+          "mongodbLatencyMs": 0.5,
+          "validationMs": 112.259
+        },
+        {
+          "executionMs": 738,
+          "postgresReadMs": 314,
+          "mongodbReadMs": 609,
+          "postgresLatencyMs": 1.2,
+          "mongodbLatencyMs": 0.7,
+          "validationMs": 120.015
+        },
+        {
+          "executionMs": 761,
+          "postgresReadMs": 330,
+          "mongodbReadMs": 634,
+          "postgresLatencyMs": 0.5,
+          "mongodbLatencyMs": 0.8,
+          "validationMs": 121.68
+        },
+        {
+          "executionMs": 746,
+          "postgresReadMs": 315,
+          "mongodbReadMs": 627,
+          "postgresLatencyMs": 0.4,
+          "mongodbLatencyMs": 0.5,
+          "validationMs": 114.186
+        },
+        {
+          "executionMs": 759,
+          "postgresReadMs": 323,
+          "mongodbReadMs": 643,
+          "postgresLatencyMs": 1.1,
+          "mongodbLatencyMs": 0.4,
+          "validationMs": 111.44
+        },
+        {
+          "executionMs": 746,
+          "postgresReadMs": 308,
+          "mongodbReadMs": 631,
+          "postgresLatencyMs": 0.4,
+          "mongodbLatencyMs": 0.5,
+          "validationMs": 109.609
+        },
+        {
+          "executionMs": 768,
+          "postgresReadMs": 316,
+          "mongodbReadMs": 647,
+          "postgresLatencyMs": 0.4,
+          "mongodbLatencyMs": 0.5,
+          "validationMs": 114.873
+        },
+        {
+          "executionMs": 764,
+          "postgresReadMs": 311,
+          "mongodbReadMs": 638,
+          "postgresLatencyMs": 0.4,
+          "mongodbLatencyMs": 0.5,
+          "validationMs": 120.255
+        },
+        {
+          "executionMs": 753,
+          "postgresReadMs": 296,
+          "mongodbReadMs": 642,
+          "postgresLatencyMs": 0.4,
+          "mongodbLatencyMs": 0.5,
+          "validationMs": 106.692
+        },
+        {
+          "executionMs": 769,
+          "postgresReadMs": 309,
+          "mongodbReadMs": 643,
+          "postgresLatencyMs": 0.4,
+          "mongodbLatencyMs": 0.6,
+          "validationMs": 120.624
+        }
       ]
     }
   ],
@@ -208,9 +670,9 @@
       "runs": 3,
       "refusedAsInconclusive": true,
       "executionMs": [
-        739,
-        738,
-        660
+        758,
+        655,
+        641
       ]
     }
   }
