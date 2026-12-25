@@ -142,6 +142,9 @@ export interface RunDto {
   durationMs: number | null;
   errorSummary: string | null;
   metrics: Record<string, MetricValue> | null;
+  /** Both are 0 until results are published. */
+  checksPassed: number;
+  checksTotal: number;
 }
 export interface RunDetailDto extends RunDto {
   results: CheckResultDto[];

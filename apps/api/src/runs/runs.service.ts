@@ -23,7 +23,9 @@ export const RUN_SELECT = `r.id, r.dataset_id AS "datasetId", d.code AS "dataset
   r.attempt_count AS "attemptCount", r.max_attempts AS "maxAttempts", r.as_of AS "asOf", r.created_at AS "createdAt",
   r.started_at AS "startedAt", r.completed_at AS "completedAt",
   (extract(epoch FROM r.completed_at - r.started_at) * 1000)::float8 AS "durationMs",
-  r.error_summary AS "errorSummary", r.metrics`;
+  r.error_summary AS "errorSummary", r.metrics,
+  (SELECT count(*)::int FROM check_results p WHERE p.run_id = r.id AND p.status = 'PASS') AS "checksPassed",
+  (SELECT count(*)::int FROM check_results p WHERE p.run_id = r.id) AS "checksTotal"`;
 export const RESULT_SELECT = `c.id, c.run_id AS "runId", c.code, c.scope, c.status, c.severity, c.summary, c.metrics, c.evidence,
   c.duration_ms AS "durationMs", c.rule_version AS "ruleVersion", c.created_at AS "createdAt"`;
 const RESULT_ORDER = `array_position(ARRAY['CONNECTIVITY','SCHEMA_CONTRACT','FRESHNESS','FIELD_VALIDITY','DUPLICATE_KEYS',

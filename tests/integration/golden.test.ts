@@ -88,6 +88,10 @@ test('dashboard reports the same numbers', async () => {
     outcome: 'FAIL', missing: 30, extra: 0, duplicateGroups: 5, amountMismatches: 12, countDelta: -25,
   });
   expect(body.incidents).toMatchObject({ active: 4, open: 4, acknowledged: 0 });
+  expect(body.recentRuns.map((r: { batchCode: string; checksPassed: number; checksTotal: number }) => [r.batchCode, r.checksPassed, r.checksTotal])).toEqual([
+    ['demo-affected', 9, 13],
+    ['demo-healthy', 13, 13],
+  ]);
   expect(body.worker.status).toBe('ACTIVE');
 });
 
