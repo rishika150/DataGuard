@@ -1,0 +1,78 @@
+# DataGuard
+
+DataGuard compares a business dataset held in two different databases, reports exactly where they disagree, and tracks each problem as an incident until someone resolves it.
+
+The included example compares retail orders in PostgreSQL with a warehouse feed in MongoDB. **All data is synthetic.**
+
+## What it does
+- Runs eight deterministic checks: connectivity, schema contract, freshness, field validity, duplicate keys, row count, key coverage and amount match.
+- Queues manual and scheduled runs in PostgreSQL, with retries, leases and recovery from worker crashes.
+- Opens an incident for each failed check, with counts and up to 50 affected record ids.
+- Offers a predefined, read-only diagnostic for an incident. It runs once, after an operator approves it.
+- Records runs, approvals and incident changes in an audit log.
+
+| Component | Status |
+|---|---|
+| PostgreSQL and MongoDB connectors | Tested against real servers |
+| AI investigation | Not included yet. `AI_MODE=off` is the only mode; proposals are rule-based and labelled that way |
+| Oracle connector | Not implemented; shown as "Not configured" |
+| Public deployment | None |
+
+## Run it locally
+You need Docker with Compose, and Node.js 22.12 or later.
+
+```sh
+npm ci
+npm run setup:env     # writes .env with random passwords; never overwrites an existing file
+npm run stack:up      # builds the image, applies migrations, starts everything
+npm run stack:seed    # loads the two demo batches; safe to repeat
+```
+
+Open <http://localhost:8080> and sign in with `SEED_OPERATOR_EMAIL` and `SEED_OPERATOR_PASSWORD` from `.env`. If port 8080 is taken, change both `APP_PORT` and `PUBLIC_ORIGIN` before starting.
+
+`docker compose down` stops everything and keeps the data. Adding `-v` deletes it.
+
+Then, under **Runs**, start each batch:
+
+| | `demo-healthy` | `demo-affected` |
+|---|---:|---:|
+| Reference rows | 10,000 | 10,000 |
+| Downstream rows | 10,000 | 9,975 |
+| Missing keys | 0 | 30 |
+| Duplicated keys / excess rows | 0 / 0 | 5 / 5 |
+| Comparable amounts | 10,000 | 9,965 |
+| Amount mismatches | 0 | 12 |
+| Outcome | Pass | Fail, 4 incidents |
+
+### Roles
+| Role | Can do |
+|---|---|
+| Viewer | Read everything except staff identities and notes |
+| Operator | Also start runs, update incidents, and approve and execute diagnostics |
+| Admin | Also change schedules |
+
+`DEMO_MODE=true` adds a password-free, read-only viewer sign-in.
+
+## Test it
+```sh
+npx playwright install chromium   # once
+npm run verify
+```
+
+`verify` builds, type-checks, lints, runs the unit, integration and browser suites, and audits production dependencies. It also starts a disposable copy of the full stack on port 18080 to test crash recovery, a source outage and persistence across a restart. It removes only the containers and volumes it created. Logs and a summary go to `reports/`.
+
+To run parts separately: `npm run test:unit`, `npm run verify:stack`, or `npm run build && npm run test:db:up && npm run test:integration` followed by `npm run test:db:down`.
+
+## API
+All routes are under `/api/v1` and described in [`openapi.json`](openapi.json), which is generated from the schemas that validate requests. A running server also returns it to signed-in users at `/api/v1/openapi.json`. Mutations must send an `Origin` header that matches `PUBLIC_ORIGIN`, and `POST /runs` needs an `Idempotency-Key`.
+
+## Layout
+| Path | Contents |
+|---|---|
+| `apps/api` | API, worker, connectors, check engine, setup commands |
+| `apps/web` | React interface |
+| `packages/contracts` | Types, enums and request schemas shared by both |
+| `db/migrations` | Control database schema and grants |
+| `tests` | Unit, integration and browser suites |
+
+[System design](docs/SYSTEM_DESIGN.md) covers the architecture, failure behaviour, security boundaries and known limits. [Decisions](docs/DECISIONS.md) records the choices behind it.
