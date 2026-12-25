@@ -16,11 +16,19 @@ describe('configuration fails closed', () => {
     ['short secret', { JWT_SECRET: 'short' }, /JWT_SECRET/],
     ['placeholder secret', { JWT_SECRET: `change-me-${'x'.repeat(40)}` }, /JWT_SECRET/],
     ['public http origin in production', { NODE_ENV: 'production', PUBLIC_ORIGIN: 'http://dg.example.com' }, /https/],
-    ['unimplemented AI provider', { AI_MODE: 'openai' }, /no implemented provider/],
+    ['unimplemented AI provider', { AI_MODE: 'anthropic', AI_API_KEY: 'x'.repeat(40), AI_MODEL: 'm' }, /no implemented provider/],
+    ['AI without a key', { AI_MODE: 'openai', AI_MODEL: 'test-model' }, /AI_API_KEY/],
+    ['AI with a placeholder key', { AI_MODE: 'openai', AI_MODEL: 'test-model', AI_API_KEY: `change-me-${'x'.repeat(40)}` }, /AI_API_KEY/],
+    ['AI without a chosen model', { AI_MODE: 'openai', AI_API_KEY: 'x'.repeat(40) }, /AI_MODEL/],
     ['unknown AI mode', { AI_MODE: 'magic' }, /AI_MODE/],
     ['lease shorter than the run budget', { LEASE_SECONDS: '60' }, /LEASE_SECONDS/],
     ['lease that leaves no time for cleanup', { LEASE_SECONDS: '91' }, /LEASE_SECONDS/],
   ])('%s is refused', (_n, extra, message) => expect(() => loadConfig({ ...env, ...extra }, 'api')).toThrow(message));
+  test('AI is off unless chosen, and the provider address cannot be configured', () => {
+    expect(loadConfig(env, 'api').AI_MODE).toBe('off');
+    const on = { ...env, AI_MODE: 'openai', AI_MODEL: 'test-model', AI_API_KEY: 'x'.repeat(40), AI_BASE_URL: 'https://evil.example', aiEndpoint: 'https://evil.example' };
+    expect(loadConfig(on, 'api').aiEndpoint).toBe('https://api.openai.com/v1/responses');
+  });
   test('errors name keys, never values', () => {
     expect(() => loadConfig({ ...env, PORT: 'hunter2' }, 'api')).toThrow(/^Invalid configuration: PORT$/);
   });

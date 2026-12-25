@@ -8,7 +8,7 @@ import { InvestigationsService } from './investigations.service';
 export class InvestigationsController {
   constructor(private readonly investigations: InvestigationsService) {}
 
-  /** `question` is validated for the contract but unused while AI is off; the response says so. */
+  /** `question` is validated for the contract and then dropped: free text is never sent to a model (D-24). */
   @Post('incidents/:id/investigations')
   @HttpCode(201)
   @RequireRole('OPERATOR')

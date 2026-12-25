@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { AiMode } from '@dataguard/contracts';
 import { CLEANUP_GRACE_MS } from './budget';
 
 export const CONFIG = Symbol('CONFIG');
@@ -21,6 +22,13 @@ const schema = z.object({
   TRUST_PROXY_HOPS: int(0, 0, 3),
   DEMO_MODE: bool,
   AI_MODE: z.enum(['off', 'openai', 'anthropic']).default('off'),
+  AI_MODEL: optional,
+  AI_API_KEY: optional,
+  AI_TIMEOUT_MS: int(20_000, 1000, 30_000),
+  AI_MAX_OUTPUT_TOKENS: int(2000, 256, 8000),
+  /** Model calls over any 24 hours, per user and in total. */
+  AI_USER_DAILY_LIMIT: int(20, 1, 1000),
+  AI_DAILY_LIMIT: int(100, 1, 10_000),
   SOURCE_POSTGRES_URL: optional,
   SOURCE_MONGODB_URL: optional,
   SOURCE_ORACLE_URL: optional,
@@ -37,8 +45,17 @@ const schema = z.object({
   WEB_DIST: optional,
 });
 
+export const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/;
+
 export type SourceRef = 'SOURCE_POSTGRES_URL' | 'SOURCE_MONGODB_URL' | 'SOURCE_ORACLE_URL';
-export type Config = z.infer<typeof schema> & { origin: string; secureCookies: boolean };
+export type Config = Omit<z.infer<typeof schema>, 'AI_MODE'> & {
+  AI_MODE: AiMode;
+  /** Fixed in code, so no environment value can redirect the key or the evidence elsewhere. */
+  aiEndpoint: string;
+  origin: string;
+  secureCookies: boolean;
+};
+const OPENAI_ENDPOINT = 'https://api.openai.com/v1/responses';
 
 /** Fails startup on bad configuration, naming keys only so that values never reach logs. */
 export function loadConfig(env: NodeJS.ProcessEnv, role: 'api' | 'worker'): Config {
@@ -48,8 +65,13 @@ export function loadConfig(env: NodeJS.ProcessEnv, role: 'api' | 'worker'): Conf
     throw new Error(`Invalid configuration: ${keys.join(', ')}`);
   }
   const c = parsed.data;
-  if (c.AI_MODE !== 'off') {
-    throw new Error(`AI_MODE=${c.AI_MODE} has no implemented provider in this release; set AI_MODE=off`);
+  if (c.AI_MODE === 'anthropic') {
+    throw new Error('AI_MODE=anthropic has no implemented provider in this release; use openai or off');
+  }
+  const { AI_MODE, AI_API_KEY: key, AI_MODEL: model } = c;
+  if (AI_MODE === 'openai' && role === 'api') {
+    if (!key || !/^[\x21-\x7e]{20,512}$/.test(key) || /change[-_]?me/i.test(key)) throw new Error('AI_MODE=openai requires AI_API_KEY');
+    if (!model || !MODEL_ID.test(model)) throw new Error('AI_MODE=openai requires AI_MODEL, set to a model your account can use');
   }
   if (c.LEASE_SECONDS * 1000 <= c.RUN_BUDGET_MS + CLEANUP_GRACE_MS) {
     throw new Error('LEASE_SECONDS must exceed RUN_BUDGET_MS plus the cleanup grace period');
@@ -64,5 +86,5 @@ export function loadConfig(env: NodeJS.ProcessEnv, role: 'api' | 'worker'): Conf
       throw new Error('PUBLIC_ORIGIN must use https in production unless it is localhost');
     }
   }
-  return { ...c, origin: url.origin, secureCookies: url.protocol === 'https:' };
+  return { ...c, AI_MODE, aiEndpoint: OPENAI_ENDPOINT, origin: url.origin, secureCookies: url.protocol === 'https:' };
 }

@@ -13,6 +13,7 @@ import { CatalogController } from './contracts/catalog.controller';
 import { DashboardController } from './dashboard/dashboard.controller';
 import { IncidentsController } from './incidents/incidents.controller';
 import { IncidentsService } from './incidents/incidents.service';
+import { AiProvider } from './investigations/ai/provider';
 import { InvestigationsController } from './investigations/investigations.controller';
 import { InvestigationsService } from './investigations/investigations.service';
 import { OpenApiController } from './openapi';
@@ -56,6 +57,7 @@ export class ApiModule {
         SourcesService,
         RunsService,
         IncidentsService,
+        AiProvider,
         InvestigationsService,
         { provide: APP_GUARD, useClass: AccessGuard },
         { provide: APP_FILTER, useClass: ErrorFilter },

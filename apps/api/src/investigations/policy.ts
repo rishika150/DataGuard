@@ -41,3 +41,25 @@ export function validatePlan(input: unknown, ctx: PlanContext): PolicyDecision {
   if (QUERY_TEXT.test(plan.reason)) return { ok: false, code: 'PLAN_CONTAINS_QUERY' };
   return { ok: true, plan };
 }
+
+/** Letters attached to digits, as in ORD-000036. */
+const RECORD_ID = /\p{L}[-_#]?\d/u;
+const MARKUP_OR_LINK = /https?:|www\.|[<>`{}]|\p{Cc}|\p{Cf}/iu;
+const CERTAINTY = /%|\bpercent|\bconfiden(t|ce)\b/i;
+
+/**
+ * Extra rules for model output. They confirm that the answer cites the incident and uses only figures it was given;
+ * they cannot confirm that a sentence is true, which is why the interface labels it as an AI proposal.
+ */
+export function validateModelPlan(text: string, ctx: PlanContext, incidentResultId: string, figures: ReadonlySet<number>): PolicyDecision {
+  const decision = validatePlan(text, ctx);
+  if (!decision.ok) return decision;
+  const { reason, evidenceRefs } = decision.plan;
+  if (!evidenceRefs.includes(incidentResultId)) return { ok: false, code: 'PLAN_EVIDENCE_UNRELATED' };
+  if (new Set(evidenceRefs).size !== evidenceRefs.length) return { ok: false, code: 'PLAN_EVIDENCE_REPEATED' };
+  if (MARKUP_OR_LINK.test(reason)) return { ok: false, code: 'PLAN_CONTAINS_MARKUP' };
+  if (CERTAINTY.test(reason)) return { ok: false, code: 'PLAN_CLAIMS_CERTAINTY' };
+  const numbers = (reason.match(/\p{Nd}[\p{Nd},]*(?:\.\p{Nd}+)?/gu) ?? []).map((t) => Number(t.replaceAll(',', '')));
+  if (RECORD_ID.test(reason) || numbers.some((v) => !figures.has(v))) return { ok: false, code: 'PLAN_FIGURE_UNKNOWN' };
+  return decision;
+}
