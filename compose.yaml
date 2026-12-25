@@ -27,9 +27,11 @@ services:
     networks: [data]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U dataguard_owner -d dataguard"]
-      interval: 2s
+      interval: 10s
       timeout: 3s
-      retries: 30
+      retries: 6
+      start_period: 60s
+      start_interval: 1s
 
   source-postgres:
     image: postgres:16-alpine
@@ -42,9 +44,11 @@ services:
     networks: [data]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U source_admin -d retail"]
-      interval: 2s
+      interval: 10s
       timeout: 3s
-      retries: 30
+      retries: 6
+      start_period: 60s
+      start_interval: 1s
 
   source-mongodb:
     image: mongo:7
@@ -57,9 +61,11 @@ services:
     networks: [data]
     healthcheck:
       test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok || quit(1)"]
-      interval: 5s
+      interval: 10s
       timeout: 5s
-      retries: 20
+      retries: 6
+      start_period: 60s
+      start_interval: 1s
 
   # Applies migrations, then loads the catalog and initial accounts. Safe to repeat on every start.
   migrate:
@@ -112,9 +118,11 @@ services:
       source-mongodb: { condition: service_healthy }
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/health/ready').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
-      interval: 5s
+      interval: 10s
       timeout: 5s
-      retries: 12
+      retries: 6
+      start_period: 60s
+      start_interval: 1s
 
   worker:
     <<: *app
@@ -132,6 +140,8 @@ services:
       interval: 10s
       timeout: 5s
       retries: 6
+      start_period: 60s
+      start_interval: 1s
 
 networks:
   data:
