@@ -74,6 +74,7 @@ async function execute(size, count) {
     run: r,
     executionMs: at[r.id]['run completed'] - at[r.id]['run claimed'],
     readMs: { reference: r.metrics.referenceReadMs, downstream: r.metrics.downstreamReadMs },
+    latencyMs: { reference: result(r, 'CONNECTIVITY', 'REFERENCE')?.metrics.latencyMs, downstream: result(r, 'CONNECTIVITY', 'DOWNSTREAM')?.metrics.latencyMs },
     validationMs: r.results.reduce((sum, x) => sum + x.durationMs, 0),
   }));
 }
@@ -145,10 +146,18 @@ try {
       measuredRuns: measured.length,
       executionMs: stats(measured.map((m) => m.executionMs)),
       databaseReadMs: { postgres: stats(measured.map((m) => m.readMs.reference)), mongodb: stats(measured.map((m) => m.readMs.downstream)) },
+      connectivityLatencyMs: { postgres: stats(measured.map((m) => m.latencyMs.reference)), mongodb: stats(measured.map((m) => m.latencyMs.downstream)) },
       validationMs: stats(measured.map((m) => m.validationMs)),
       workerPeakMemoryMiB: workerPeakMiB(),
       errors,
-      samplesMs: measured.map((m) => m.executionMs),
+      samples: measured.map((m) => ({
+        executionMs: m.executionMs,
+        postgresReadMs: m.readMs.reference,
+        mongodbReadMs: m.readMs.downstream,
+        postgresLatencyMs: m.latencyMs.reference,
+        mongodbLatencyMs: m.latencyMs.downstream,
+        validationMs: Math.round(m.validationMs * 1000) / 1000,
+      })),
     });
     step(`${size} records per source: median ${sizes.at(-1).executionMs.median} ms, ${errors} errors`);
   }
@@ -194,9 +203,9 @@ ${sizes.map((s) => row([n(s.recordsPerSource), n(s.recordsProcessedPerRun), s.me
 
 Where the time goes (median / P95, ms), and memory:
 
-${row(['Records per source', 'PostgreSQL read', 'MongoDB read', 'Validation', 'Worker peak memory'])}
-|---:|---:|---:|---:|---:|
-${sizes.map((s) => row([n(s.recordsPerSource), spread(s.databaseReadMs.postgres), spread(s.databaseReadMs.mongodb), spread(s.validationMs), `${n(s.workerPeakMemoryMiB)} MiB`])).join('\n')}
+${row(['Records per source', 'PostgreSQL read', 'MongoDB read', 'PostgreSQL ping', 'MongoDB ping', 'Rule evaluation', 'Worker peak memory'])}
+|---:|---:|---:|---:|---:|---:|---:|
+${sizes.map((s) => row([n(s.recordsPerSource), spread(s.databaseReadMs.postgres), spread(s.databaseReadMs.mongodb), spread(s.connectivityLatencyMs.postgres), spread(s.connectivityLatencyMs.mongodb), spread(s.validationMs), `${n(s.workerPeakMemoryMiB)} MiB`])).join('\n')}
 
 ## Row cap
 - **${n(boundary.atCap.recordsPerSource)} per source:** ${boundary.atCap.fullyCompared ? 'every row was compared' : 'NOT fully compared'} in all ${boundary.atCap.runs} runs.
@@ -207,7 +216,9 @@ ${sizes.map((s) => row([n(s.recordsPerSource), spread(s.databaseReadMs.postgres)
 - ${sizes[0].warmupRuns} warm-up runs per size are left out of the timings but count towards errors and peak memory.
 - **Execution** runs from claim to committed results, from the worker's log timestamps. Time spent queued is excluded.
 - **Read** covers fetching and converting one batch. Both sources are read at the same time in one process, so the two figures overlap and must not be added.
-- **Validation** is the sum of the check durations stored with the results.
+- **Ping** is the round trip of the connectivity probe before each read, stored to 0.1 ms.
+- **Rule evaluation** is the sum of the 13 check durations stored with the results, measured on the monotonic clock. It contains no source access. Reports before 2026-12-26 added the ping latencies to this figure, so the two are not comparable.
+- The remainder of the execution time is schema discovery, waiting between steps and writing the results; it is not measured separately.
 - **Peak memory** is the worker process's highest resident size (VmHWM). Databases are not included.
 - **P95** is the nearest-rank value of ${sizes[0].measuredRuns} runs.
 - An error is any run that failed, retried or gave a wrong result. Every thousandth amount differs, so each run has a known answer.
