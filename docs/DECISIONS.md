@@ -1,6 +1,6 @@
 # Decisions
 
-Interpretations and additions made while implementing the v1.0 specification. None removes a requirement or changes the architecture. Items marked **review** add something the specification does not name.
+Interpretations and additions made while implementing the v1.0 specification. None removes a requirement or changes the architecture. Items marked **review** add something the specification does not name; **approved** means the independent review accepted it.
 
 ## D-01 Dependency versions
 Pinned to exact versions in `package-lock.json`.
@@ -9,7 +9,7 @@ Pinned to exact versions in `package-lock.json`.
 - **MongoDB driver 7.10**: the 6.x line has an unpatched critical advisory (GHSA-qmhq-mh7j-xr7c), and 8.0 needs a newer Node 22 than the base image guarantees.
 - Jest runs with `--experimental-vm-modules` because the MongoDB driver loads `os` through a dynamic import. Production code does not need the flag.
 
-## D-02 Additional columns and one table (**review**)
+## D-02 Additional columns and one table (**approved**)
 The minimum logical schema is kept in full. Added:
 - `runs.as_of`, `runs.config_snapshot`: freeze the clock and configuration a run was created with.
 - `runs.request_fingerprint`: detects an idempotency key reused for a different request.
@@ -36,7 +36,7 @@ Missed slots are skipped: one run is created for the due slot and `next_due_at` 
 ## D-08 AI mode
 Only `AI_MODE=off` is implemented in this wave. `openai` and `anthropic` stop startup with a clear message. Proposals are rule-based, labelled `DETERMINISTIC`, and pass the same strict plan policy an untrusted proposal would. That policy also refuses reasons that look like queries, accepting that some innocent wording is refused.
 
-## D-09 What viewers can see (**review**)
+## D-09 What viewers can see (**approved**)
 Because a viewer may be an anonymous demo visitor, audit actors, trace ids, incident staff emails and resolution notes are withheld from that role.
 
 ## D-10 Demo button
@@ -63,3 +63,14 @@ Each due schedule is processed in its own transaction. If no run can be created,
 
 ## D-15 Cancelling source reads
 The run budget, a lost lease and shutdown all abort one signal that reaches the drivers. PostgreSQL statements are stopped with `pg_cancel_backend`, which a role may use on its own sessions, and the connection is discarded. MongoDB uses the driver's `signal` option, which closes the connection; `maxTimeMS` bounds the operation on the server. Cleanup may take up to 2 seconds, so the lease must exceed the budget by more than that. An approved diagnostic has the same budget and returns 504 `DIAGNOSTIC_TIMEOUT`, leaving the approval usable.
+
+## D-16 Development-only advisories left open
+`npm audit` reports 10 moderate findings, all caused by two packages inside Jest: `glob` 10.5.0 ([GHSA-3g3m-2fjr-6pw4](https://github.com/advisories/GHSA-3g3m-2fjr-6pw4)) and `minimatch` 9.0.9 ([GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249), [GHSA-c859-jr93-m5j4](https://github.com/advisories/GHSA-c859-jr93-m5j4)). Checked on 2026-12-25:
+- Jest 30.5.2, the latest release, was installed and reverted. It moves to `glob` 13, which has another open advisory, and raised the count from 10 to 18.
+- No patched release exists in the ranges Jest accepts. Forcing `glob` 14 and `minimatch` 11 through `overrides` would run Jest on major versions it does not declare support for.
+- Exposure is small: the affected code matches file patterns, and here those come only from this repository's own Jest configuration.
+
+Revisit when Jest updates `glob`. `npm audit --omit=dev` reports nothing.
+
+## D-17 No package manager in the runtime image
+The Node base image bundles npm, which carries the same affected `glob` and `minimatch`. The application never runs npm, so the final image deletes npm, npx, corepack and yarn. They still exist in the base image's lower layers, but not in the container's filesystem. `verify:stack` fails if the image contains a development-only package or any `node_modules` outside `/app`.
