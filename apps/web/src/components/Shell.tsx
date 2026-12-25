@@ -1,56 +1,91 @@
-import { useEffect, useState } from 'react';
-import { NavLink, Outlet } from 'react-router-dom';
+import { useEffect } from 'react';
+import { Link, NavigationType, NavLink, Outlet, useLocation, useNavigationType } from 'react-router-dom';
 import { useSession } from '../auth/session';
-import { label } from './format';
+import { useTheme } from '../theme';
+import { useWorkspace } from '../workspace';
+import { label, num, utc } from './format';
+import { Icon, type IconName, Logo } from './icons';
 
-type Theme = 'light' | 'dark';
-const systemTheme = (): Theme => (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+const LINKS: [string, string, IconName][] = [
+  ['/', 'Overview', 'overview'],
+  ['/sources', 'Sources', 'database'],
+  ['/runs', 'Runs', 'runs'],
+  ['/incidents', 'Incidents', 'alert'],
+  ['/audit', 'Audit', 'history'],
+];
+
+export const ThemeButton = () => {
+  const [theme, toggle] = useTheme();
+  const text = `Use ${theme === 'dark' ? 'light' : 'dark'} theme`;
+  return (
+    <button type="button" className="round" aria-label={text} title={text} onClick={toggle}>
+      <Icon name="theme" />
+    </button>
+  );
+};
 
 export function Shell() {
   const { user, signOut, can } = useSession();
-  const [theme, setTheme] = useState<Theme>(() => (localStorage.getItem('dg-theme') as Theme | null) ?? systemTheme());
+  const { dashboard } = useWorkspace();
+  const { pathname } = useLocation();
+  const kind = useNavigationType();
   useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-    localStorage.setItem('dg-theme', theme);
-  }, [theme]);
-  const links = [
-    ['/', 'Overview'],
-    ['/sources', 'Sources'],
-    ['/runs', 'Runs'],
-    ['/incidents', 'Incidents'],
-    ['/audit', 'Audit'],
-    ...(can('ADMIN') ? [['/settings', 'Settings']] : []),
-  ] as [string, string][];
+    if (kind !== NavigationType.Pop) scrollTo(0, 0);
+  }, [pathname, kind]);
+  const active = dashboard.data?.incidents.active ?? 0;
+  const worker = dashboard.data?.worker;
+  const links = can('ADMIN') ? [...LINKS, ['/settings', 'Settings', 'settings'] as const] : LINKS;
   return (
-    <div className="shell">
+    <>
       <a className="skip" href="#main">
         Skip to content
       </a>
-      <aside>
-        <p className="brand">DataGuard</p>
-        <nav aria-label="Main">
-          {links.map(([to, text]) => (
-            <NavLink key={to} to={to} end={to === '/'}>
-              {text}
-            </NavLink>
-          ))}
-        </nav>
-        <div className="account">
-          <p>
-            <span data-testid="account-email">{user?.email}</span>
-            <span className="muted small">{user && label(user.role)}</span>
-          </p>
-          <button type="button" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>
-            {theme === 'dark' ? 'Light theme' : 'Dark theme'}
-          </button>
-          <button type="button" onClick={() => void signOut()}>
-            Sign out
-          </button>
+      <header className="top">
+        <div className="bar">
+          <Link className="home" to="/" aria-label="DataGuard home">
+            <Logo />
+          </Link>
+          <nav aria-label="Main">
+            {links.map(([to, text, icon]) => (
+              <NavLink key={to} to={to} end={to === '/'} aria-describedby={to === '/incidents' && active ? 'active-count' : undefined}>
+                <Icon name={icon} />
+                {text}
+                {to === '/incidents' && active > 0 && (
+                  <span className="count" aria-hidden="true">
+                    {num(active)}
+                  </span>
+                )}
+              </NavLink>
+            ))}
+          </nav>
+          <span id="active-count" hidden>
+            {num(active)} active
+          </span>
+          <div className="tools">
+            <ThemeButton />
+            <span className="avatar" title={user ? `${user.email}, ${label(user.role)}` : undefined} aria-hidden="true">
+              {user?.role.slice(0, 2)}
+            </span>
+            <button type="button" className="round" aria-label="Sign out" title="Sign out" onClick={() => void signOut()}>
+              <Icon name="signOut" />
+            </button>
+          </div>
         </div>
-      </aside>
+      </header>
       <main id="main" tabIndex={-1}>
         <Outlet />
       </main>
-    </div>
+      <footer className="foot">
+        <p>
+          Signed in as <span data-testid="account-email">{user?.email}</span> · <span>{user && label(user.role)}</span>
+        </p>
+        {worker && (
+          <p>
+            Worker {label(worker.status).toLowerCase()}
+            {worker.lastSeenAt && `, last seen ${utc(worker.lastSeenAt)}`}
+          </p>
+        )}
+      </footer>
+    </>
   );
 }

@@ -11,6 +11,8 @@ import { Overview } from './pages/Overview';
 import { RunDetail, Runs } from './pages/Runs';
 import { Settings } from './pages/Settings';
 import { SourceDetail, Sources } from './pages/Sources';
+import { applyInitialTheme } from './theme';
+import { WorkspaceProvider } from './workspace';
 import './styles.css';
 
 const Missing = ({ text }: { text: string }) => (
@@ -28,7 +30,13 @@ function App() {
   if (!user) return <Login />;
   return (
     <Routes>
-      <Route element={<Shell />}>
+      <Route
+        element={
+          <WorkspaceProvider>
+            <Shell />
+          </WorkspaceProvider>
+        }
+      >
         <Route index element={<Overview />} />
         <Route path="sources" element={<Sources />} />
         <Route path="sources/:id" element={<SourceDetail />} />
@@ -44,6 +52,7 @@ function App() {
   );
 }
 
+applyInitialTheme();
 createRoot(document.getElementById('root') as HTMLElement).render(
   <StrictMode>
     <BrowserRouter>

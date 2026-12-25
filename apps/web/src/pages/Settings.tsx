@@ -18,7 +18,7 @@ export function Settings() {
     <>
       <PageHead title="Settings" />
       <Panel title="Schedules">
-        <p className="muted">Slots missed while the worker is down are skipped, not replayed.</p>
+        <p className="panel-note">Slots missed while the worker is down are skipped, not replayed.</p>
         {error && <ErrorNote error={error} />}
         <Load from={schedules}>
           {(d) => (
@@ -30,6 +30,7 @@ export function Settings() {
                   <td>
                     <button
                       type="button"
+                      className="switch"
                       role="switch"
                       aria-checked={s.enabled}
                       aria-label={`Schedule for ${s.batchCode}`}
@@ -50,7 +51,7 @@ export function Settings() {
       <Panel title="Check rules">
         <Load from={checks}>
           {(d) => (
-            <Table caption="Check rules" head={['Check', 'Version', 'Status', 'Rule']}>
+            <Table caption="Check rules" className="start" head={['Check', 'Version', 'Status', 'Rule']}>
               {d.items.map((c) => (
                 <tr key={c.id}>
                   <td>{label(c.code)}</td>

@@ -11,16 +11,18 @@ const asError = (e: unknown) => (e instanceof RequestError ? e : new RequestErro
 
 /**
  * Loads a resource and optionally polls it. Data belongs to the path that produced it, so changing the path
- * never shows the previous resource. A failed poll keeps the last data and reports the error next to it.
+ * never shows the previous resource. A null path loads nothing. A failed poll keeps the last data and reports the
+ * error next to it.
  */
-export function useApi<T>(path: string, pollMs?: (data: T) => number | null): Loaded<T> {
-  const [state, setState] = useState<{ path: string; data: T | null; error: RequestError | null }>({ path, data: null, error: null });
+export function useApi<T>(path: string | null, pollMs?: (data: T) => number | null): Loaded<T> {
+  const [state, setState] = useState<{ path: string | null; data: T | null; error: RequestError | null }>({ path, data: null, error: null });
   const [version, setVersion] = useState(0);
   const poll = useRef(pollMs);
   useEffect(() => {
     poll.current = pollMs;
   });
   useEffect(() => {
+    if (path === null) return;
     let active = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const load = async () => {
@@ -45,7 +47,7 @@ export function useApi<T>(path: string, pollMs?: (data: T) => number | null): Lo
   }, [path, version]);
   const reload = useCallback(() => setVersion((v) => v + 1), []);
   const current = state.path === path ? state : { data: null, error: null };
-  return { data: current.data, error: current.error, loading: !current.data && !current.error, reload };
+  return { data: current.data, error: current.error, loading: path !== null && !current.data && !current.error, reload };
 }
 
 /** Runs one mutation at a time and exposes its pending and error state. */

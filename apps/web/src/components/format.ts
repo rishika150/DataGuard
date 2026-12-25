@@ -9,7 +9,12 @@ export function label(code: string): string {
   const text = words.charAt(0).toUpperCase() + words.slice(1);
   return ACRONYMS[text] ?? text;
 }
-export const utc = (iso: string | null) => (iso ? `${iso.slice(0, 19).replace('T', ' ')} UTC` : 'Not yet');
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+/** All dates are UTC, taken from the ISO text so the viewer's time zone cannot shift them. */
+export const day = (iso: string) => `${Number(iso.slice(8, 10))} ${MONTHS[Number(iso.slice(5, 7)) - 1]} ${iso.slice(0, 4)}`;
+export const clock = (iso: string) => iso.slice(11, 19);
+export const shortTime = (iso: string) => `${day(iso).slice(0, -5)}, ${clock(iso)}`;
+export const utc = (iso: string | null) => (iso ? `${day(iso)}, ${clock(iso)} UTC` : 'Not yet');
 export const num = (n: number | null) => (n === null ? 'n/a' : n.toLocaleString('en-US'));
 export function duration(ms: number | null): string {
   if (ms === null) return 'n/a';
