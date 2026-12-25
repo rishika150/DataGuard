@@ -1,54 +1,21 @@
 // Full-stack gate: builds the real images, starts a disposable Compose project on fresh volumes, runs the browser
 // suite, then checks restart persistence, worker crash recovery and port exposure. Removes only what it created.
-import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { spawn, spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { createStack, sleep, until } from './lib/stack.mjs';
 
-const project = 'dataguard-e2e';
-const port = process.env.E2E_PORT ?? '18080';
-const base = `http://localhost:${port}`;
-const dir = mkdtempSync(join(tmpdir(), 'dataguard-e2e-'));
-const envFile = join(dir, 'env');
-execFileSync(process.execPath, ['scripts/init-env.mjs', envFile], { stdio: 'ignore' });
-const secrets = Object.fromEntries(
-  readFileSync(envFile, 'utf8').split('\n').filter((l) => /^\w+=/.test(l)).map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]),
-);
-const env = {
-  ...process.env, ...secrets, APP_PORT: port, PUBLIC_ORIGIN: base, DEMO_MODE: 'true', DATAGUARD_IMAGE: 'dataguard:e2e', E2E_BASE_URL: base,
-};
-const compose = (...args) => execFileSync('docker', ['compose', '-p', project, '--env-file', envFile, ...args], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] });
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const started = Date.now();
-const step = (name) => console.log(`[${((Date.now() - started) / 1000).toFixed(0)}s] ${name}`);
+const stack = createStack({ project: 'dataguard-e2e', port: process.env.E2E_PORT ?? '18080', image: 'dataguard:e2e' });
+const { api, compose, controlSql, secrets, signIn, sourceSql, step } = stack;
+const env = { ...stack.env, E2E_BASE_URL: stack.base };
 function assert(ok, what) {
   if (!ok) throw new Error(`FAILED: ${what}`);
   console.log(`  ok  ${what}`);
 }
 
-let cookie = '';
-async function api(method, path, body, headers = {}) {
-  const res = await fetch(`${base}/api/v1${path}`, {
-    method,
-    headers: { Origin: base, Cookie: cookie, 'Content-Type': 'application/json', ...headers },
-    body: body && JSON.stringify(body),
-  });
-  if (res.headers.get('set-cookie')) cookie = res.headers.get('set-cookie').split(';')[0];
-  if (!res.ok) throw new Error(`${method} ${path} returned ${res.status}`);
-  return res.status === 204 ? null : res.json();
-}
-const signIn = () => api('POST', '/auth/login', { email: secrets.SEED_OPERATOR_EMAIL, password: secrets.SEED_OPERATOR_PASSWORD });
 async function startRun(batchCode) {
   const dataset = (await api('GET', '/datasets')).items[0];
   const batch = (await api('GET', `/datasets/${dataset.id}/batches`)).items.find((b) => b.batchCode === batchCode);
-  return (await api('POST', '/runs', { datasetId: dataset.id, batchId: batch.id }, { 'Idempotency-Key': crypto.randomUUID() })).id;
-}
-async function until(what, probe, seconds = 40) {
-  for (const end = Date.now() + seconds * 1000; Date.now() < end; await sleep(300)) {
-    const value = await probe().catch(() => null);
-    if (value) return value;
-  }
-  throw new Error(`Timed out waiting for ${what}`);
+  return stack.startRun(dataset.id, batch.id);
 }
 const finished = (id) => until(`run ${id}`, async () => {
   const r = await api('GET', `/runs/${id}`);
@@ -57,9 +24,23 @@ const finished = (id) => until(`run ${id}`, async () => {
 
 let code = 1;
 try {
-  if (compose('ps', '-aq').trim()) throw new Error(`Compose project ${project} already exists; remove it before verifying`);
-  step('build image and start on fresh volumes');
+  step('build image');
   compose('build', '--quiet', 'api');
+  step('image contents');
+  // `dev` marks packages reachable only through development dependencies. `devOptional` ones, here type declarations,
+  // are also optional peers of production packages, so the production audit covers them.
+  const devOnly = Object.entries(JSON.parse(readFileSync('package-lock.json', 'utf8')).packages).filter(([, p]) => p.dev).map(([path]) => path);
+  const inspect = `const {existsSync}=require('fs'),{execSync}=require('child_process');
+    const dev=JSON.parse(require('fs').readFileSync(0,'utf8')).filter((p)=>existsSync('/app/'+p));
+    const other=execSync("find / -xdev -type d -name node_modules -not -path '/app/*' -prune",{encoding:'utf8'}).split('\\n').filter(Boolean);
+    console.log(JSON.stringify({dev,other}))`;
+  const found = JSON.parse(
+    spawnSync('docker', ['run', '--rm', '-i', '--network', 'none', '--user', 'root', 'dataguard:e2e', 'node', '-e', inspect], { input: JSON.stringify(devOnly), encoding: 'utf8' }).stdout,
+  );
+  assert(devOnly.length > 100 && found.dev.length === 0, `none of the ${devOnly.length} development-only packages is in the image`);
+  assert(found.other.length === 0, 'the image has no other Node packages, such as the npm bundled with the base image');
+
+  step('start on fresh volumes');
   compose('up', '-d', '--wait');
   step('seed twice');
   assert(compose('--profile', 'setup', 'run', '--rm', 'seed').includes('(written)'), 'first seed writes the fixtures');
@@ -85,20 +66,18 @@ try {
   assert(recovered.state === 'COMPLETED' && recovered.outcome === 'FAIL' && recovered.results.length === 13, 'the restarted worker completes it');
 
   step('worker killed in the middle of a run');
-  const sql = (service, user, db, text) => ['exec', '-T', service, 'psql', '-qAt', '-U', user, '-d', db, '-c', text];
-  const lock = spawn('docker', ['compose', '-p', project, '--env-file', envFile,
-    ...sql('source-postgres', 'source_admin', 'retail', 'BEGIN; LOCK TABLE ops.orders IN ACCESS EXCLUSIVE MODE; SELECT pg_sleep(30)')], { env, stdio: 'ignore' });
-  const locks = () => compose(...sql('source-postgres', 'source_admin', 'retail', "SELECT count(*) FROM pg_locks WHERE mode = 'AccessExclusiveLock' AND granted AND relation = 'ops.orders'::regclass")).trim();
+  const lock = spawn('docker', [...stack.prefix, ...stack.psql.source, 'BEGIN; LOCK TABLE ops.orders IN ACCESS EXCLUSIVE MODE; SELECT pg_sleep(30)'], { env, stdio: 'ignore' });
+  const locks = () => sourceSql("SELECT count(*) FROM pg_locks WHERE mode = 'AccessExclusiveLock' AND granted AND relation = 'ops.orders'::regclass");
   await until('the source lock', async () => locks() === '1');
   const interrupted = await startRun('demo-affected');
   await until('the run to start', async () => (await api('GET', `/runs/${interrupted}`)).state === 'RUNNING');
   compose('kill', '-s', 'KILL', 'worker');
   const midRun = await api('GET', `/runs/${interrupted}`);
   assert(midRun.state === 'RUNNING' && midRun.results.length === 0, 'the killed worker leaves a RUNNING run with nothing published');
-  compose(...sql('source-postgres', 'source_admin', 'retail', "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE query LIKE '%pg_sleep(30)%' AND pid <> pg_backend_pid()"));
+  sourceSql("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE query LIKE '%pg_sleep(30)%' AND pid <> pg_backend_pid()");
   lock.kill();
-  // Stands in for waiting out the 120 s lease.
-  compose(...sql('control-db', 'dataguard_owner', 'dataguard', `UPDATE runs SET lease_until = now() WHERE id = '${interrupted}'`));
+  // Stands in for waiting out the 120 s lease; tests/integration/crash.test.ts waits for a real, shorter one.
+  controlSql(`UPDATE runs SET lease_until = now() WHERE id = '${interrupted}'`);
   compose('up', '-d', '--wait', '--no-deps', 'worker');
   const resumed = await finished(interrupted);
   assert(resumed.outcome === 'FAIL' && resumed.attemptCount === 2 && resumed.results.length === 13 && resumed.incidents.length === 4, 'after lease expiry another worker completes it once, on attempt 2');
@@ -133,11 +112,11 @@ try {
     // The project may not have started.
   }
 } finally {
-  if (!process.env.E2E_KEEP) {
+  if (process.env.E2E_KEEP) stack.discardSecrets();
+  else {
     step('remove the disposable project');
-    spawnSync('docker', ['compose', '-p', project, '--env-file', envFile, '--profile', 'setup', 'down', '-v'], { env, stdio: 'ignore' });
+    stack.destroy();
   }
-  rmSync(dir, { recursive: true, force: true });
 }
 step(code === 0 ? 'stack verification passed' : 'stack verification failed');
 process.exit(code);

@@ -17,6 +17,8 @@ FROM base AS deps
 RUN npm ci --omit=dev --workspace @dataguard/api --no-audit --no-fund
 
 FROM node:22-alpine
+# The app starts with node alone. The bundled package managers are unused and carry their own dependencies.
+RUN rm -rf /usr/local/lib/node_modules /opt/yarn-* /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg
 ENV NODE_ENV=production WEB_DIST=/app/apps/web/dist MIGRATIONS_DIR=/app/db/migrations
 WORKDIR /app
 COPY --from=deps /app ./

@@ -26,7 +26,8 @@
     "stack:seed": "docker compose --profile setup run --rm seed",
     "openapi": "node apps/api/dist/openapi-main.js openapi.json",
     "verify": "node scripts/verify.mjs",
-    "verify:stack": "node scripts/verify-stack.mjs"
+    "verify:stack": "node scripts/verify-stack.mjs",
+    "benchmark": "node scripts/benchmark.mjs"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
