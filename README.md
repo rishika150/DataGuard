@@ -76,11 +76,11 @@ To run parts separately: `npm run test:unit`, `npm run verify:stack`, or `npm ru
 
 | Records per source | Median | P95 |
 |---:|---:|---:|
-| 10,000 | 72 ms | 95 ms |
-| 50,000 | 372 ms | 396 ms |
-| 100,000 | 761.5 ms | 778 ms |
+| 10,000 | 75 ms | 99 ms |
+| 50,000 | 379.5 ms | 403 ms |
+| 100,000 | 784.5 ms | 809 ms |
 
-These are local figures, not a prediction for other environments. The [full report](docs/benchmarks/REPORT.md) covers read time, memory, method and hardware.
+Each worker was warmed up with 2 runs first, and one worker ran the jobs one at a time. These are local figures, not a prediction for other environments. The [full report](docs/benchmarks/REPORT.md) covers read time, memory, method and hardware.
 
 ## API
 All routes are under `/api/v1` and described in [docs/API.md](docs/API.md) and [`openapi.json`](openapi.json), which is generated from the schemas that validate requests. A running server also returns it to signed-in users at `/api/v1/openapi.json`. Mutations must send an `Origin` header that matches `PUBLIC_ORIGIN`, and `POST /runs` needs an `Idempotency-Key`.
