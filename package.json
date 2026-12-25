@@ -1,0 +1,49 @@
+{
+  "name": "dataguard",
+  "version": "1.0.0-rc.1",
+  "private": true,
+  "description": "Multi-database data reliability and incident-investigation platform",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "workspaces": [
+    "packages/contracts",
+    "apps/api",
+    "apps/web"
+  ],
+  "scripts": {
+    "build": "npm run build -w @dataguard/contracts && npm run build:apps",
+    "build:apps": "node scripts/parallel.mjs \"npm run build -w @dataguard/api\" \"npm run build -w @dataguard/web\"",
+    "typecheck": "node scripts/parallel.mjs \"npm run typecheck -w @dataguard/api\" \"npm run typecheck -w @dataguard/web\" \"tsc -p tests/tsconfig.json --noEmit\"",
+    "lint": "eslint . --max-warnings 0",
+    "test:unit": "node --experimental-vm-modules --disable-warning=ExperimentalWarning node_modules/jest/bin/jest.js --selectProjects unit",
+    "test:integration": "node --experimental-vm-modules --disable-warning=ExperimentalWarning node_modules/jest/bin/jest.js --selectProjects integration --maxWorkers=4",
+    "test:e2e": "playwright test",
+    "test:db:up": "docker compose -p dataguard-test -f compose.test.yaml up -d --wait",
+    "test:db:down": "docker compose -p dataguard-test -f compose.test.yaml down -v",
+    "setup:env": "node scripts/init-env.mjs",
+    "stack:up": "docker compose up --build -d --wait",
+    "stack:seed": "docker compose --profile setup run --rm seed",
+    "openapi": "node apps/api/dist/openapi-main.js openapi.json",
+    "verify": "node scripts/verify.mjs",
+    "verify:stack": "node scripts/verify-stack.mjs"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@playwright/test": "1.66.1",
+    "@types/cookie-parser": "1.4.10",
+    "@types/express": "5.0.6",
+    "@types/jest": "30.0.0",
+    "@types/jsonwebtoken": "9.0.10",
+    "@types/node": "22.20.8",
+    "@types/pg": "8.23.1",
+    "@types/supertest": "7.2.1",
+    "eslint": "10.17.0",
+    "eslint-plugin-react-hooks": "7.1.1",
+    "jest": "30.4.2",
+    "supertest": "7.3.2",
+    "ts-jest": "29.4.15",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.77.0"
+  }
+}

@@ -1,0 +1,12 @@
+**/node_modules
+**/dist
+**/*.tsbuildinfo
+.*
+!.npmrc
+*.md
+docs
+tests
+test-results
+playwright-report
+reports
+coverage
