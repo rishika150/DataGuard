@@ -27,7 +27,8 @@ export const find = (results: readonly Result[], code: CheckCode, scope: CheckSc
 /** Only PASS and FAIL state exact figures; WARN is never raised by the counting checks. */
 const conclusive = (r: Result | undefined): r is Result => r?.status === 'PASS' || r?.status === 'FAIL';
 
-function count(r: Result | undefined, metric: string): number | null {
+/** A whole-number metric of a conclusive check, otherwise null. */
+export function count(r: Result | undefined, metric: string): number | null {
   const v = conclusive(r) ? r.metrics[metric] : null;
   return typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : null;
 }

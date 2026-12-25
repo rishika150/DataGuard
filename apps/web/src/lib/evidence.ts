@@ -4,7 +4,7 @@ type Result = Pick<CheckResultDto, 'code' | 'metrics' | 'evidence'>;
 
 /** One list of affected records behind a check result. */
 export interface EvidenceGroup {
-  key: 'missing' | 'unexpected' | 'duplicates' | 'mismatches' | 'invalid' | 'schema';
+  key: 'missing' | 'unexpected' | 'duplicates' | 'mismatches' | 'invalid' | 'issues' | 'schema';
   title: string;
   /** Plural noun used in sentences. */
   noun: string;
@@ -18,9 +18,10 @@ export interface EvidenceGroup {
 const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 const text = (v: unknown) => (typeof v === 'string' ? v : typeof v === 'number' ? v.toLocaleString('en-US') : 'n/a');
 const record = (v: unknown) => (typeof v === 'object' && v !== null ? (v as Record<string, unknown>) : {});
+const sentence = (code: string) => code.charAt(0) + code.slice(1).toLowerCase().replaceAll('_', ' ');
 const signed = (v: number) => `${v > 0 ? '+' : v < 0 ? '\u2212' : ''}${Math.abs(v).toLocaleString('en-US')}`;
 
-export function evidenceGroups(r: Result): EvidenceGroup[] {
+export function evidenceGroups(r: Result, names = { reference: 'Reference', downstream: 'Downstream' }): EvidenceGroup[] {
   const { sampleIds, details } = r.evidence;
   const total = (key: string) => {
     const v = r.metrics[key];
@@ -31,8 +32,8 @@ export function evidenceGroups(r: Result): EvidenceGroup[] {
   switch (r.code) {
     case 'KEY_COVERAGE':
       groups.push(
-        { key: 'missing', title: 'Missing downstream', noun: 'missing IDs', columns: ['Order ID'], rows: ids(list(details.missingIds)), total: total('missing') },
-        { key: 'unexpected', title: 'Unexpected downstream', noun: 'unexpected IDs', columns: ['Order ID'], rows: ids(list(details.extraIds)), total: total('extra') },
+        { key: 'missing', title: 'Missing orders', noun: 'missing IDs', columns: ['Order ID'], rows: ids(list(details.missingIds)), total: total('missing') },
+        { key: 'unexpected', title: 'Unexpected orders', noun: 'unexpected IDs', columns: ['Order ID'], rows: ids(list(details.extraIds)), total: total('extra') },
       );
       break;
     case 'DUPLICATE_KEYS': {
@@ -52,13 +53,16 @@ export function evidenceGroups(r: Result): EvidenceGroup[] {
       });
       groups.push({
         key: 'mismatches', title: 'Amount mismatches', noun: 'mismatches', rows, total: total('mismatches'),
-        columns: ['Order ID', 'Reference (minor units)', 'Downstream (minor units)', 'Difference'],
+        columns: ['Order ID', `${names.reference} (minor units)`, `${names.downstream} (minor units)`, 'Difference'],
       });
       break;
     }
-    case 'FIELD_VALIDITY':
+    case 'FIELD_VALIDITY': {
       groups.push({ key: 'invalid', title: 'Invalid records', noun: 'invalid rows', columns: ['Order ID or row'], rows: ids(sampleIds), total: total('invalidRows') });
+      const issues = Object.entries(record(details.issues)).map(([key, c]) => [key.split(':')[0] ?? key, sentence(key.split(':')[1] ?? ''), text(c)]);
+      groups.push({ key: 'issues', title: 'Problems by field', noun: 'kinds of problem', columns: ['Field', 'Problem', 'Rows'], rows: issues, total: issues.length });
       break;
+    }
     case 'SCHEMA_CONTRACT': {
       const rows = [
         ...list(details.missing).map((f) => [text(f), 'Missing', 'Required by the contract']),
