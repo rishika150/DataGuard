@@ -84,7 +84,20 @@ Limit: a timer cannot interrupt synchronous CPU-bound code. Such work runs to it
 `durationMs` of CONNECTIVITY used to include the probe's round trip, which also inflated the benchmark's validation figure. Every `durationMs` now covers rule evaluation only. The round trip remains available as the `latencyMs` metric. Results stored before this change keep their old values.
 
 ## D-20 Figures derived in the interface
-Coverage, agreement, row balance and affected orders are computed from stored check results by the pure functions in `apps/web/src/lib`; the API is unchanged. They return nothing when a check was inconclusive, a denominator is zero or evidence is incomplete.
+Coverage, agreement, row balance and affected orders are computed from stored check results by the pure functions in `apps/web/src/lib`. They return nothing when a check was inconclusive, a denominator is zero or evidence is incomplete.
 - The row balance is drawn as steps only when the steps add up to the observed downstream total.
 - Affected orders are a union of ids, never a sum of counts, and are given only when every id is present in the evidence. Otherwise the number of checks needing review is stated.
 - Evidence always states the total found and how many records are listed. DataGuard keeps at most 50 per check, and the filter covers only those.
+
+## D-21 Pass counts on runs
+Run lists show "9 / 13" checks passed. `RunDto` gained `checksPassed` and `checksTotal`, counted in SQL from the stored results, because fetching every listed run in full would be an unbounded set of requests. Both are 0 until results are published. Any signed-in role can already read the same results through `/runs/:id`, so nothing new is exposed.
+
+## D-22 Where the interface departs from the approved design
+The layout, colours, type, banner, illustration and chart follow the approved design. These differences are deliberate:
+- The headline depends on the newest run alone. Queued, running, failed, inconclusive and unavailable states have their own wording, and figures from an earlier run are labelled as such.
+- "Active incidents" replaces "Open incidents" in the figures, because the count includes acknowledged ones. "Reference" replaces "expected" in the row equation, because the batch's expected count is a separate value.
+- A run page opens on "All findings" instead of the first one, so no failed check is hidden behind a tab. Missing order IDs form a compact grid; the design's "Present" and "Missing" columns had the same value in every row.
+- The navigation adds Settings for admins and a sign-out button. The footer names the signed-in account and the worker's state.
+- Latest results per batch and freshness, which the specification requires on the overview, sit below the recent runs in closed sections.
+
+Inter is served from the application's own origin with its licence at `/licenses/inter-OFL.txt`, so the content security policy is unchanged. The file is a subset for Latin text; other characters fall back to the system font.
