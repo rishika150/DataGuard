@@ -44,3 +44,22 @@ The login page must know whether demo mode is on before anyone signs in. The API
 
 ## D-11 Login rate limit
 Counters live in API process memory: per address and account, and per address. This is correct for the single API replica in this release and resets on restart. More replicas would need shared storage.
+
+## D-12 What a schema result claims (**review**)
+SCHEMA_CONTRACT separates metadata from the rows of the batch, and reports `batchCoverage` (`FULL`, `PARTIAL`, `EMPTY`, `NONE`) and `batchRowsChecked`.
+- A violation seen in metadata that governs the batch, or in any row that was read, is a FAIL even when coverage is incomplete.
+- PASS and WARN need every row of the batch. Otherwise the result is INCONCLUSIVE and says that only metadata, or part of the batch, was checked.
+- Unreadable metadata is an ERROR unless the rows already show a violation.
+
+An unreadable or oversize batch therefore changes this check from PASS to INCONCLUSIVE.
+
+## D-13 Batch-scoped schema for inferred sources (**review**)
+A MongoDB collection sample mixes batches, so it no longer decides a batch's result. A second sample, limited to the batch and to 200 documents, does. The collection sample still feeds the source page, and its drift is reported as `collectionDriftDetected` without changing the status. A declared PostgreSQL catalog governs every batch, so it needs no second sample.
+
+Migration 0002 adds nullable `schema_snapshots.batch_id` so that batch drift is compared with the same batch. Existing rows keep NULL, meaning the whole source.
+
+## D-14 Failing schedules
+Each due schedule is processed in its own transaction. If no run can be created, the slot is skipped, a `SCHEDULE_FAILED` audit event is written, and the schedule stays enabled for its next slot: one failure per interval. If even that cannot be recorded, the worker sets the schedule aside for 60 seconds. `POST /runs` reports invalid stored configuration as 409 `CONFIGURATION_INVALID`.
+
+## D-15 Cancelling source reads
+The run budget, a lost lease and shutdown all abort one signal that reaches the drivers. PostgreSQL statements are stopped with `pg_cancel_backend`, which a role may use on its own sessions, and the connection is discarded. MongoDB uses the driver's `signal` option, which closes the connection; `maxTimeMS` bounds the operation on the server. Cleanup may take up to 2 seconds, so the lease must exceed the budget by more than that. An approved diagnostic has the same budget and returns 504 `DIAGNOSTIC_TIMEOUT`, leaving the approval usable.

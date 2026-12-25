@@ -59,7 +59,7 @@ npx playwright install chromium   # once
 npm run verify
 ```
 
-`verify` builds, type-checks, lints, runs the unit, integration and browser suites, and audits production dependencies. It also starts a disposable copy of the full stack on port 18080 to test crash recovery, a source outage and persistence across a restart. It removes only the containers and volumes it created. Logs and a summary go to `reports/`.
+`verify` builds, type-checks, lints, runs the unit, integration and browser suites, and audits production dependencies. It also starts a disposable copy of the full stack on port 18080 to test crash recovery (including a worker killed in the middle of a run), a source outage and persistence across a restart. It removes only the containers and volumes it created. Logs and a summary go to `reports/`.
 
 To run parts separately: `npm run test:unit`, `npm run verify:stack`, or `npm run build && npm run test:db:up && npm run test:integration` followed by `npm run test:db:down`.
 
