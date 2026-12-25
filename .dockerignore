@@ -10,3 +10,11 @@ test-results
 playwright-report
 reports
 coverage
+design-reference
+release-reference
+deploy
+*.env
+**/*.key
+**/*.pem
+**/*.zip
+**/*.log

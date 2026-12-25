@@ -1,0 +1,8 @@
+# Third file only. Requires a dedicated hostname with DNS pointed at an approved VM.
+services:
+  proxy:
+    environment:
+      DG_SITE: ${DG_SITE:?set a validated public hostname only}
+    ports: !override
+      - "80:80"
+      - "443:443"

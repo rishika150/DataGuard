@@ -1,0 +1,41 @@
+# Merge after compose.yaml. Defaults are for loopback rehearsal only.
+x-logging: &logging
+  driver: json-file
+  options: { max-size: 10m, max-file: "5" }
+
+services:
+  control-db: { logging: *logging }
+  source-postgres: { logging: *logging }
+  source-mongodb: { logging: *logging }
+  worker: { logging: *logging }
+  api:
+    logging: *logging
+    ports: !reset []
+    environment:
+      PUBLIC_ORIGIN: https://${DG_SITE:-localhost:18443}
+      # The proxy is the only hop, and it replaces any X-Forwarded-For a client sends.
+      TRUST_PROXY_HOPS: "1"
+      DEMO_MODE: "true"
+  proxy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    logging: *logging
+    networks: [edge]
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
+    ports:
+      - "127.0.0.1:18443:18443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - tls-state:/data
+      - tls-config:/config
+    environment:
+      DG_SITE: ${DG_SITE:-localhost:18443}
+    depends_on:
+      api: { condition: service_healthy }
+
+volumes:
+  tls-state:
+  tls-config:

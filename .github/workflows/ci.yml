@@ -22,6 +22,5 @@ jobs:
         if: always()
         with:
           name: verification-report
-          path: |
-            reports
-            test-results
+          # Aggregate results only. Logs, traces and screenshots may hold session data.
+          path: reports/verify.json

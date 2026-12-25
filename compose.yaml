@@ -13,7 +13,6 @@ x-runtime-env: &runtime-env
   CONTROL_DATABASE_URL: postgres://dataguard_app:${CONTROL_APP_PASSWORD:?run npm run setup:env}@control-db:5432/dataguard
   SOURCE_POSTGRES_URL: postgres://dataguard_reader:${SOURCE_POSTGRES_READER_PASSWORD:?}@source-postgres:5432/retail
   SOURCE_MONGODB_URL: mongodb://dataguard_reader:${SOURCE_MONGODB_READER_PASSWORD:?}@source-mongodb:27017/ops
-  AI_MODE: ${AI_MODE:-off}
 
 services:
   control-db:
@@ -109,6 +108,12 @@ services:
       PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-http://localhost:8080}
       JWT_SECRET: ${JWT_SECRET:?}
       DEMO_MODE: ${DEMO_MODE:-false}
+      # Only the API may call a model, so only the API receives the key.
+      AI_MODE: ${AI_MODE:-off}
+      AI_MODEL: ${AI_MODEL:-}
+      AI_API_KEY: ${AI_API_KEY:-}
+      AI_USER_DAILY_LIMIT: ${AI_USER_DAILY_LIMIT:-20}
+      AI_DAILY_LIMIT: ${AI_DAILY_LIMIT:-100}
     # The only published port, and only on loopback.
     ports: ["127.0.0.1:${APP_PORT:-8080}:8080"]
     networks: [data, edge]

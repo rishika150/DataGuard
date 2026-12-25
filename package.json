@@ -27,7 +27,9 @@
     "openapi": "node apps/api/dist/openapi-main.js openapi.json",
     "verify": "node scripts/verify.mjs",
     "verify:stack": "node scripts/verify-stack.mjs",
-    "benchmark": "node scripts/benchmark.mjs"
+    "benchmark": "node scripts/benchmark.mjs",
+    "rehearse:https": "node deploy/rehearse.mjs",
+    "check:release": "node deploy/check-release.mjs"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
