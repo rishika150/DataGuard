@@ -142,8 +142,16 @@ describe('time budget and cancellation', () => {
         [`${h.name}_src`],
       )
     ).rows[0].n as number;
-  const untilBlocked = async () => {
-    while ((await readerQueries()) === 0) await sleep(20);
+  /** Waits for the batch read itself to be stuck on the table lock; other reads may still be active before that. */
+  const untilBlocked = async (): Promise<number> => {
+    for (;;) {
+      const { rows } = await h.control.query(
+        `SELECT pid FROM pg_stat_activity WHERE datname = $1 AND usename = 'dataguard_reader' AND wait_event_type = 'Lock'`,
+        [`${h.name}_src`],
+      );
+      if (rows[0]) return rows[0].pid as number;
+      await sleep(20);
+    }
   };
   const namespace = () => `${h.mongo.databaseName}.orders`;
   const delayMongo = (blockTimeMS: number) =>
@@ -226,7 +234,7 @@ describe('time budget and cancellation', () => {
     const id = await operator.run(h.datasetId, batch);
     await lockOrders();
     const tick = worker.tick();
-    await sleep(100);
+    await untilBlocked();
     await h.control.query('UPDATE runs SET lease_token = gen_random_uuid() WHERE id = $1', [id]);
     const started = Date.now();
     await tick;
@@ -241,7 +249,7 @@ describe('time budget and cancellation', () => {
     const id = await operator.run(h.datasetId, batch);
     await lockOrders();
     worker.start();
-    while ((await detail(id)).state !== 'RUNNING') await sleep(20);
+    await untilBlocked();
     await worker.stop(100);
     expect(await readerQueries()).toBe(0);
     await h.source.query('ROLLBACK');
@@ -253,8 +261,7 @@ describe('time budget and cancellation', () => {
     const id = await operator.run(h.datasetId, batch);
     await lockOrders();
     const tick = worker.tick();
-    await untilBlocked();
-    await h.control.query(`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND usename = 'dataguard_reader'`, [`${h.name}_src`]);
+    await h.control.query('SELECT pg_terminate_backend($1)', [await untilBlocked()]);
     await tick;
     await h.source.query('ROLLBACK');
     const r = await detail(id);
