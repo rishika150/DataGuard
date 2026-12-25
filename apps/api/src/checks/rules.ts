@@ -393,10 +393,13 @@ const CROSS: Partial<Record<CheckCode, (ctx: RuleContext) => Finding>> = {
   AMOUNT_MATCH: amountMatch,
 };
 
-/** Pure evaluation: same context, same findings. Only durations vary. */
+/**
+ * Pure evaluation: same context, same findings. Only durations vary. They cover rule evaluation alone, on the monotonic
+ * clock; the time a source took to answer is the latencyMs metric of CONNECTIVITY.
+ */
 export function evaluate(ctx: RuleContext, checks: readonly { code: CheckCode; version: number }[]): CheckOutput[] {
   const out: CheckOutput[] = [];
-  const emit = (code: CheckCode, version: number, scope: CheckScope, rule: () => Finding, extraMs = 0) => {
+  const emit = (code: CheckCode, version: number, scope: CheckScope, rule: () => Finding) => {
     const started = performance.now();
     const f = rule();
     const status: CheckStatus = f.status;
@@ -410,7 +413,7 @@ export function evaluate(ctx: RuleContext, checks: readonly { code: CheckCode; v
       summary: f.summary,
       metrics: f.metrics ?? {},
       evidence: ev,
-      durationMs: Math.round((performance.now() - started + extraMs) * 1000) / 1000,
+      durationMs: Math.round((performance.now() - started) * 1000) / 1000,
       ruleVersion: version,
     });
   };
@@ -419,7 +422,7 @@ export function evaluate(ctx: RuleContext, checks: readonly { code: CheckCode; v
     const cross = CROSS[code];
     if (side) {
       for (const s of [ctx.reference, ctx.downstream]) {
-        emit(code, version, s.scope, () => side(s, ctx), code === 'CONNECTIVITY' ? s.health.latencyMs : 0);
+        emit(code, version, s.scope, () => side(s, ctx));
       }
     }
     if (cross) emit(code, version, 'CROSS_SOURCE', () => cross(ctx));

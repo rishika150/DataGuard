@@ -1,20 +1,70 @@
 import type { CheckResultDto } from '@dataguard/contracts';
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
+import { type EvidenceGroup, evidenceGroups, evidenceStatement } from '../lib/evidence';
 import { duration, label, metricText } from './format';
-import { Badge } from './ui';
+import { Badge, Pager, Table } from './ui';
 
-interface Mismatch {
-  orderId: string;
-  reference: number;
-  downstream: number;
-}
 type Result = Omit<CheckResultDto, 'id' | 'runId' | 'createdAt'>;
+
+const PAGE = 10;
+
+/** A list of affected records. The filter covers only the records kept as evidence, and the text says so. */
+function EvidenceRecords({ group }: { group: EvidenceGroup }) {
+  const [filter, setFilter] = useState('');
+  const [page, setPage] = useState(1);
+  const wanted = filter.trim().toLowerCase();
+  const matching = wanted ? group.rows.filter((r) => r[0]?.toLowerCase().includes(wanted)) : group.rows;
+  const ids = group.columns.length === 1;
+  const visible = ids ? matching : matching.slice((page - 1) * PAGE, page * PAGE);
+  return (
+    <section className="evidence-group" aria-label={group.title} data-evidence={group.key}>
+      <h4>{group.title}</h4>
+      <p className="muted" role="status">
+        {evidenceStatement(group, { shown: visible.length, matching: matching.length, filtered: wanted !== '' })}
+      </p>
+      {group.rows.length > PAGE && (
+        <label className="field">
+          <span>Filter the {group.rows.length} listed records</span>
+          <input
+            type="search"
+            value={filter}
+            onChange={(e) => {
+              setFilter(e.target.value);
+              setPage(1);
+            }}
+          />
+        </label>
+      )}
+      {ids ? (
+        <ul className="ids">
+          {visible.map(([id], i) => (
+            <li key={`${id}-${i}`}>{id}</li>
+          ))}
+        </ul>
+      ) : (
+        visible.length > 0 && (
+          <Table caption={`${group.title} records`} head={group.columns}>
+            {visible.map((row, i) => (
+              <tr key={`${row[0]}-${i}`}>
+                {row.map((cell, c) => (
+                  <td key={group.columns[c]} className={c === 0 ? 'mono' : undefined}>
+                    {cell}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </Table>
+        )
+      )}
+      {!ids && matching.length > PAGE && <Pager page={page} pageSize={PAGE} total={matching.length} onPage={setPage} />}
+    </section>
+  );
+}
 
 /** All values render as text nodes, so source content can never become markup. */
 export function EvidenceView({ result }: { result: Result }) {
-  const { sampleIds, sampleTruncated, details } = result.evidence;
-  const mismatches = (details.mismatches as Mismatch[] | undefined) ?? [];
-  const rest = Object.fromEntries(Object.entries(details).filter(([k]) => k !== 'mismatches'));
+  const { details } = result.evidence;
   return (
     <div className="evidence">
       <dl className="metrics">
@@ -25,45 +75,13 @@ export function EvidenceView({ result }: { result: Result }) {
           </div>
         ))}
       </dl>
-      {mismatches.length > 0 ? (
-        <div className="table-wrap" tabIndex={0} role="region" aria-label="Amount mismatches">
-          <table>
-            <thead>
-              <tr>
-                <th scope="col">Order</th>
-                <th scope="col">Reference (minor units)</th>
-                <th scope="col">Downstream (minor units)</th>
-              </tr>
-            </thead>
-            <tbody>
-              {mismatches.map((m) => (
-                <tr key={m.orderId}>
-                  <td className="mono">{m.orderId}</td>
-                  <td>{m.reference}</td>
-                  <td>{m.downstream}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      ) : (
-        sampleIds.length > 0 && (
-          <>
-            <h4>
-              Affected records {sampleTruncated ? `(first ${sampleIds.length} shown)` : `(${sampleIds.length})`}
-            </h4>
-            <ul className="ids">
-              {sampleIds.map((id, i) => (
-                <li key={`${id}-${i}`}>{id}</li>
-              ))}
-            </ul>
-          </>
-        )
-      )}
-      {Object.keys(rest).length > 0 && (
+      {evidenceGroups(result).map((g) => (
+        <EvidenceRecords key={g.key} group={g} />
+      ))}
+      {Object.keys(details).length > 0 && (
         <details>
           <summary>Raw evidence</summary>
-          <pre>{JSON.stringify(rest, null, 2)}</pre>
+          <pre>{JSON.stringify(details, null, 2)}</pre>
         </details>
       )}
     </div>

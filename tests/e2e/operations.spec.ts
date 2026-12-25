@@ -56,6 +56,33 @@ test('affected batch: evidence, incident, investigation, resolution and audit', 
   expect(violations).toEqual([]);
 });
 
+test('evidence says how much of it is shown', async ({ page }) => {
+  await signIn(page, 'OPERATOR');
+  await startRun(page, 'demo-affected');
+  const amounts = check(page, 'AMOUNT_MATCH', 'CROSS_SOURCE');
+  await expect(amounts.getByText('Showing 10 of 12 mismatches.')).toBeVisible();
+  await expect(amounts.getByRole('row', { name: /ORD-000036/ })).toContainText('+101');
+  await amounts.getByRole('button', { name: 'Next' }).click();
+  await expect(amounts.getByText('Showing 2 of 12 mismatches.')).toBeVisible();
+  await amounts.getByRole('searchbox').fill('ord-000040');
+  await expect(amounts.getByText('1 of 12 listed records match.')).toBeVisible();
+
+  // The demo batch stays under the evidence cap, so enlarge a real answer to reach it.
+  await page.route('**/api/v1/runs/*', async (route) => {
+    const response = await route.fetch();
+    const run = await response.json();
+    const result = run.results.find((r: { code: string }) => r.code === 'AMOUNT_MATCH');
+    result.metrics.mismatches = 1000;
+    result.evidence.sampleTruncated = true;
+    result.evidence.details.mismatches = Array.from({ length: 50 }, (_, i) => ({ orderId: `BIG-${i}`, reference: 100, downstream: 99 }));
+    await route.fulfill({ response, json: run });
+  });
+  await page.reload();
+  await expect(amounts.getByText('Showing 10 of 1,000 mismatches. Evidence is limited to the first 50 records.')).toBeVisible();
+  await amounts.getByRole('searchbox').fill('BIG-51');
+  await expect(amounts.getByText('The 950 other mismatches cannot be searched here.')).toBeVisible();
+});
+
 test('viewer has read-only pages', async ({ page }) => {
   await signIn(page, 'VIEWER');
   await expect(page.getByRole('link', { name: 'Settings' })).toHaveCount(0);

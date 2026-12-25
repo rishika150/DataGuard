@@ -115,6 +115,7 @@ export interface CheckResultDto {
   summary: string;
   metrics: Record<string, MetricValue>;
   evidence: Evidence;
+  /** Rule evaluation only. Source latency and read times are metrics. */
   durationMs: number;
   ruleVersion: number;
   createdAt: string;

@@ -126,6 +126,20 @@ test('the run budget is enforced', async () => {
   expect(await row(id)).toMatchObject({ state: 'QUEUED', error_summary: 'The run exceeded its time budget' });
 });
 
+test('a result computed synchronously past the budget is never published', async () => {
+  const { worker, ctx } = await h.worker({ RUN_BUDGET_MS: 300 });
+  const engine = ctx.get(CheckEngine);
+  const id = await operator.run(h.datasetId, small);
+  const { config_snapshot, as_of } = await row(id);
+  const result = await engine.run(config_snapshot, new Date(as_of), {});
+  jest.spyOn(engine, 'run').mockImplementation(() => {
+    for (const end = performance.now() + 400; performance.now() < end; );
+    return Promise.resolve(result);
+  });
+  await worker.tick();
+  expect(await detail(id)).toMatchObject({ state: 'QUEUED', outcome: null, results: [], incidents: [], errorSummary: 'The run exceeded its time budget' });
+});
+
 test('a due schedule creates one run per slot and skips missed slots', async () => {
   const [a, b] = await Promise.all([h.worker(), h.worker()]);
   const { rows } = await h.control.query(

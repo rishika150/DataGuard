@@ -254,3 +254,10 @@ describe('unavailable, unreadable and oversize sources', () => {
     }
   });
 });
+
+test('source latency is a metric, not part of the check duration', () => {
+  const slow = { ...side('REFERENCE', ids('A')), health: { ok: true, latencyMs: 5000, checkedAt: '2026-12-24T00:00:00Z', errorCode: null } };
+  const r = check(context(slow, side('DOWNSTREAM', ids('A'))), 'CONNECTIVITY', 'REFERENCE');
+  expect(r.metrics.latencyMs).toBe(5000);
+  expect(r.durationMs).toBeLessThan(1000);
+});

@@ -91,4 +91,54 @@ describe('time budget', () => {
     await expect(withBudget(1000, work, controller)).rejects.toThrow('lease lost');
     expect(work).not.toHaveBeenCalled();
   });
+  const spin = (ms: number) => {
+    for (const end = performance.now() + ms; performance.now() < end; );
+  };
+  test('a value produced by synchronous work past the deadline is refused', async () => {
+    let seen: AbortSignal | undefined;
+    const late = withBudget(5, (signal) => {
+      seen = signal;
+      spin(40);
+      return Promise.resolve('late');
+    });
+    await expect(late).rejects.toBeInstanceOf(BudgetExceededError);
+    expect(seen?.reason).toBeInstanceOf(BudgetExceededError);
+  });
+  test('so is one whose synchronous part follows an await', async () => {
+    const late = withBudget(20, async () => {
+      await Promise.resolve();
+      spin(40);
+      return 'late';
+    });
+    await expect(late).rejects.toBeInstanceOf(BudgetExceededError);
+  });
+  test('synchronous work inside the budget is accepted and leaves the signal alone', async () => {
+    const controller = new AbortController();
+    const value = await withBudget(5000, () => (spin(10), Promise.resolve('ok')), controller);
+    expect([value, controller.signal.aborted]).toEqual(['ok', false]);
+  });
+  test('an earlier external cancellation keeps its reason, even past the deadline', async () => {
+    const controller = new AbortController();
+    const work = () => {
+      controller.abort(new Error('lease lost'));
+      spin(40);
+      return Promise.resolve('late');
+    };
+    await expect(withBudget(5, work, controller)).rejects.toThrow('lease lost');
+  });
+  test('a synchronous exception is rethrown, cancels what was started and clears the timer', async () => {
+    const clear = jest.spyOn(global, 'clearTimeout');
+    let seen: AbortSignal | undefined;
+    const broken = withBudget(60_000, (signal) => {
+      seen = signal;
+      throw new Error('boom');
+    });
+    await expect(broken).rejects.toThrow('boom');
+    expect(seen?.aborted).toBe(true);
+    expect(clear).toHaveBeenCalled();
+    clear.mockRestore();
+  });
+  test('a failure of the work itself is not replaced', async () => {
+    await expect(withBudget(1000, () => Promise.reject(new Error('own')))).rejects.toThrow('own');
+  });
 });
