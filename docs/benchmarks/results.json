@@ -1,0 +1,217 @@
+{
+  "finishedAt": "2026-12-25T16:52:40.905Z",
+  "environment": {
+    "commit": "48cf4c6abd675c3afdcec0470e22c8e20f649367",
+    "workingTreeClean": true,
+    "host": {
+      "cpu": "Apple M5",
+      "logicalCores": 10,
+      "memoryGiB": 24,
+      "os": "Darwin 25.5.0 arm64"
+    },
+    "docker": {
+      "ServerVersion": "29.6.1",
+      "NCPU": "10",
+      "KernelVersion": "6.12.76-linuxkit",
+      "memoryGiB": 7.8
+    },
+    "otherRunningContainers": 6,
+    "loadAverage1m": 2.9,
+    "runtime": {
+      "node": "v22.24.0",
+      "postgres": "16.16",
+      "postgresSharedBuffers": "128MB",
+      "mongodb": "7.0.50",
+      "mongodbCacheGB": 0.5,
+      "workers": 1,
+      "containerLimits": "none"
+    }
+  },
+  "sizes": [
+    {
+      "recordsPerSource": 10000,
+      "recordsProcessedPerRun": 20000,
+      "warmupRuns": 2,
+      "measuredRuns": 20,
+      "executionMs": {
+        "median": 73.5,
+        "p95": 93,
+        "min": 69,
+        "max": 94
+      },
+      "databaseReadMs": {
+        "postgres": {
+          "median": 44,
+          "p95": 47,
+          "min": 41,
+          "max": 48
+        },
+        "mongodb": {
+          "median": 61,
+          "p95": 82,
+          "min": 58,
+          "max": 83
+        }
+      },
+      "validationMs": {
+        "median": 7.6,
+        "p95": 10.6,
+        "min": 6.4,
+        "max": 12.6
+      },
+      "workerPeakMemoryMiB": 300.8,
+      "errors": 0,
+      "samplesMs": [
+        78,
+        78,
+        71,
+        69,
+        94,
+        81,
+        74,
+        69,
+        69,
+        70,
+        93,
+        72,
+        74,
+        71,
+        72,
+        72,
+        80,
+        74,
+        74,
+        73
+      ]
+    },
+    {
+      "recordsPerSource": 50000,
+      "recordsProcessedPerRun": 100000,
+      "warmupRuns": 2,
+      "measuredRuns": 20,
+      "executionMs": {
+        "median": 367.5,
+        "p95": 388,
+        "min": 347,
+        "max": 390
+      },
+      "databaseReadMs": {
+        "postgres": {
+          "median": 156.5,
+          "p95": 163,
+          "min": 153,
+          "max": 185
+        },
+        "mongodb": {
+          "median": 319.5,
+          "p95": 335,
+          "min": 301,
+          "max": 335
+        }
+      },
+      "validationMs": {
+        "median": 41.7,
+        "p95": 49.6,
+        "min": 38.1,
+        "max": 50.8
+      },
+      "workerPeakMemoryMiB": 411.4,
+      "errors": 0,
+      "samplesMs": [
+        388,
+        375,
+        350,
+        373,
+        360,
+        380,
+        349,
+        379,
+        372,
+        349,
+        362,
+        376,
+        347,
+        364,
+        371,
+        363,
+        355,
+        390,
+        352,
+        377
+      ]
+    },
+    {
+      "recordsPerSource": 100000,
+      "recordsProcessedPerRun": 200000,
+      "warmupRuns": 2,
+      "measuredRuns": 20,
+      "executionMs": {
+        "median": 752,
+        "p95": 764,
+        "min": 735,
+        "max": 767
+      },
+      "databaseReadMs": {
+        "postgres": {
+          "median": 315.5,
+          "p95": 341,
+          "min": 290,
+          "max": 369
+        },
+        "mongodb": {
+          "median": 633,
+          "p95": 644,
+          "min": 612,
+          "max": 645
+        }
+      },
+      "validationMs": {
+        "median": 112.7,
+        "p95": 138.4,
+        "min": 103.5,
+        "max": 142.4
+      },
+      "workerPeakMemoryMiB": 540.2,
+      "errors": 0,
+      "samplesMs": [
+        764,
+        755,
+        757,
+        751,
+        744,
+        755,
+        755,
+        752,
+        767,
+        735,
+        754,
+        748,
+        746,
+        752,
+        744,
+        740,
+        736,
+        739,
+        761,
+        753
+      ]
+    }
+  ],
+  "boundary": {
+    "atCap": {
+      "recordsPerSource": 100000,
+      "runs": 22,
+      "fullyCompared": true
+    },
+    "overCap": {
+      "recordsPerSource": 100001,
+      "runs": 3,
+      "refusedAsInconclusive": true,
+      "executionMs": [
+        739,
+        738,
+        660
+      ]
+    }
+  }
+}

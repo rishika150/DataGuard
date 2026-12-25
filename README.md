@@ -63,6 +63,17 @@ npm run verify
 
 To run parts separately: `npm run test:unit`, `npm run verify:stack`, or `npm run build && npm run test:db:up && npm run test:integration` followed by `npm run test:db:down`.
 
+## Benchmark
+`npm run benchmark` times complete runs on the production image, in its own disposable stack. On an Apple M5 laptop, 20 runs per size:
+
+| Records per source | Median | P95 |
+|---:|---:|---:|
+| 10,000 | 73.5 ms | 93 ms |
+| 50,000 | 367.5 ms | 388 ms |
+| 100,000 | 752 ms | 764 ms |
+
+These are local figures, not a prediction for other environments. The [full report](docs/benchmarks/REPORT.md) covers read time, memory, method and hardware.
+
 ## API
 All routes are under `/api/v1` and described in [`openapi.json`](openapi.json), which is generated from the schemas that validate requests. A running server also returns it to signed-in users at `/api/v1/openapi.json`. Mutations must send an `Origin` header that matches `PUBLIC_ORIGIN`, and `POST /runs` needs an `Idempotency-Key`.
 
