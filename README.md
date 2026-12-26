@@ -67,7 +67,7 @@ npx playwright install chromium   # once
 npm run verify
 ```
 
-`verify` builds, type-checks, lints, runs the unit, integration and browser suites, and audits production dependencies. It also starts a disposable copy of the full stack on port 18080 to test crash recovery (including a worker killed in the middle of a run), a source outage and persistence across a restart. It removes only the containers and volumes it created. Logs and a summary go to `reports/`.
+`verify` builds, type-checks, lints, runs the unit, integration and browser suites, and audits production dependencies. It also starts a disposable copy of the full stack on port 18080 to test crash recovery (including a worker killed in the middle of a run), a source outage and persistence across a restart. It removes only the containers and volumes it created. Logs and a summary go to `reports/`. On GitHub Actions the gates run one at a time, and the log lists failed tests by name and line.
 
 To run parts separately: `npm run test:unit`, `npm run verify:stack`, or `npm run build && npm run test:db:up && npm run test:integration` followed by `npm run test:db:down`.
 
@@ -76,9 +76,9 @@ To run parts separately: `npm run test:unit`, `npm run verify:stack`, or `npm ru
 
 | Records per source | Median | P95 |
 |---:|---:|---:|
-| 10,000 | 75 ms | 99 ms |
-| 50,000 | 379.5 ms | 403 ms |
-| 100,000 | 784.5 ms | 809 ms |
+| 10,000 | 72 ms | 97 ms |
+| 50,000 | 367 ms | 388 ms |
+| 100,000 | 770 ms | 798 ms |
 
 Each worker was warmed up with 2 runs first, and one worker ran the jobs one at a time. These are local figures, not a prediction for other environments. The [full report](docs/benchmarks/REPORT.md) covers read time, memory, method and hardware.
 

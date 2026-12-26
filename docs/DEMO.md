@@ -28,4 +28,4 @@ For the public viewer, prepare the history as an operator first; viewers cannot 
 
 **What may the AI do?** Pick one of six fixed diagnostics for one incident and explain why. It receives counts, never records, credentials or operator text. The server checks ids, evidence, figures and wording, and an operator approves. It never writes a query, so there is no generated SQL to secure. The checks cannot prove that a sentence is true, so the text stays labelled as a proposal.
 
-**What is not verified?** The live AI provider, an Oracle connector (none exists), any public deployment, CI on GitHub, and behaviour under concurrent load.
+**What is not verified?** The live AI provider, an Oracle connector (none exists), any public deployment, a passing CI run on GitHub, and behaviour under concurrent load.

@@ -123,3 +123,8 @@ Incident titles in the interface come from the check's recorded counts, not from
 
 ## D-28 Deployment
 The supplied overlays were kept and tightened: the proxy has a read-only filesystem, one capability and no admin endpoint, and container logs are rotated. The rehearsal gained checks for setup credentials, security headers, the investigation flow and viewer redaction, and recreates every container instead of restarting two. No memory limits are set, because none have been tested at the row cap. CI uploads only `reports/verify.json`; logs and browser traces can contain session data.
+
+## D-29 CI on small runners
+The first GitHub run failed 2 of 102 integration tests, and its log did not name them. With the test databases and suites limited to a fraction of two CPUs, the same number failed locally: two tests in `isolation.test.ts` whose 500 ms run budget could expire before the read under test had started, or during the retry. They now start the budget once the read is blocked, and the retry uses the default budget. Two other tests that depended on speed were corrected. No assertion, Jest timeout or product code changed.
+
+On GitHub Actions, `verify` runs gates one at a time and integration tests with 2 workers instead of 4. Failed tests are listed by name, kind and line, without assertion values. Other gates print their last lines without request logs and with credentials redacted.

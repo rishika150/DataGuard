@@ -3,7 +3,7 @@
 Results observed on one Apple M5 laptop on 2026-12-26. This is evidence from local testing, not a statement of production readiness.
 
 ## Verification
-`npm run verify` at commit `3383808`, clean tree: every gate exited 0.
+`npm run verify` at commit `507d7e4`, clean tree, in GitHub Actions mode on the laptop: every gate exited 0.
 
 | Gate | Result |
 |---|---|
@@ -28,7 +28,7 @@ No test failed or was skipped. `npm run rehearse:https` also passed. Later commi
 | DG-07 Interface on the real API | Verified | Browser tests, also at phone width |
 | DG-08 Authentication, roles, limits | Verified | Negative cases in `api.test.ts`; viewer redaction also through HTTPS |
 | DG-09 Investigations | Verified with rules. AI: **mocked HTTP only** | `ai.test.ts` in both suites: 18 ways an answer can be unusable, timeouts, limits, approval, single execution |
-| DG-10 Setup, tests, CI, deployment | Verified locally | HTTPS rehearsal, backup and restore. CI has never run on GitHub |
+| DG-10 Setup, tests, CI, deployment | Verified locally | HTTPS rehearsal, backup and restore. The only GitHub run so far, at `00a221d`, failed; the fix has not run there yet |
 
 ## Demo batches
 | | `demo-healthy` | `demo-affected` |
@@ -40,13 +40,13 @@ No test failed or was skipped. `npm run rehearse:https` also passed. Later commi
 | Outcome / incidents | Pass / 0 | Fail / 4 |
 
 ## Performance
-Measured at `fc9e21e` by `npm run benchmark`. One worker, 2 warm-up and 20 measured runs per size, local containers.
+Measured at `507d7e4` by `npm run benchmark`. One worker, 2 warm-up and 20 measured runs per size, local containers.
 
 | Records per source | Median | P95 | Peak worker memory | Errors |
 |---:|---:|---:|---:|---:|
-| 10,000 | 75 ms | 99 ms | 324 MiB | 0 |
-| 50,000 | 379.5 ms | 403 ms | 403 MiB | 0 |
-| 100,000 | 784.5 ms | 809 ms | 526 MiB | 0 |
+| 10,000 | 72 ms | 97 ms | 313 MiB | 0 |
+| 50,000 | 367 ms | 388 ms | 396 MiB | 0 |
+| 100,000 | 770 ms | 798 ms | 550 MiB | 0 |
 
 At 100,001 records all 3 runs were INCONCLUSIVE, as intended. The first run after a worker starts is slower and is not measured. API latency, concurrent load and network distance were not measured. [Full report](benchmarks/REPORT.md).
 
@@ -59,7 +59,7 @@ Backup and restore into a new project, changing an account password, and startin
 | Live AI provider | An OpenAI API key, a chosen model and approval to spend. Until then this is not an "AI-powered" product |
 | Oracle | A reachable, authorized server, and a connector. None is implemented; the interface says "Not configured" |
 | Public HTTPS, certificates and access from outside | An approved host and DNS name |
-| CI | A GitHub remote |
+| CI on GitHub | A new workflow run. The run at `00a221d` failed 2 of 102 integration tests; the likely cause was reproduced and fixed locally (D-29) |
 
 ## Known limitations
 - The two sources are not read from one snapshot, so results are exact only for batches that no longer change.
@@ -71,7 +71,7 @@ Backup and restore into a new project, changing an account password, and startin
 
 ## Résumé wording supported by this evidence
 - Built a data reliability platform for PostgreSQL and MongoDB with eight deterministic checks, durable background jobs, role-based access and an auditable incident workflow.
-- Compared 100,000 records per source in a median of 0.78 s on a laptop. Tests confirm the exact discrepancies: 30 missing, 5 duplicated and 12 mismatched orders in a synthetic 10,000-order batch.
+- Compared 100,000 records per source in a median of 0.77 s on a laptop. Tests confirm the exact discrepancies: 30 missing, 5 duplicated and 12 mismatched orders in a synthetic 10,000-order batch.
 - Verified with 284 automated tests, including workers killed in the middle of a run.
 
 Do not claim customers, production use, a public deployment or a verified AI integration.
