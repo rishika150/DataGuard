@@ -168,7 +168,8 @@ test('a disabled schedule creates nothing', async () => {
 });
 
 test('an unavailable source completes the run with ERROR instead of retrying', async () => {
-  const { worker } = await h.worker({ SOURCE_MONGODB_URL: 'mongodb://u:hunter2@127.0.0.1:1/x', CONNECT_TIMEOUT_MS: 300 });
+  // CONNECT_TIMEOUT_MS also applies to the healthy source, so it keeps its default: a short one can fail both on a busy machine.
+  const { worker } = await h.worker({ SOURCE_MONGODB_URL: 'mongodb://u:hunter2@127.0.0.1:1/x' });
   const id = await operator.run(h.datasetId, small);
   await worker.tick();
   const r = await detail(id);

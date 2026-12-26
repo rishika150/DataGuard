@@ -1,5 +1,8 @@
+import type { INestApplicationContext } from '@nestjs/common';
 import type { RunDetailDto } from '@dataguard/contracts';
 import { CheckEngine } from '../../apps/api/src/checks/engine';
+import * as budget from '../../apps/api/src/common/budget';
+import { CONFIG, type Config } from '../../apps/api/src/common/config';
 import { referenceRows } from '../../apps/api/src/setup/fixtures';
 import { doc, Harness, Session } from '../support/harness';
 
@@ -162,14 +165,32 @@ describe('time budget and cancellation', () => {
     });
   const restoreMongo = () => h.mongoClient.db('admin').command({ configureFailPoint: 'failCommand', mode: 'off' });
 
+  /** The short budget only provokes the first timeout. The retry is an ordinary run and gets the ordinary budget. */
+  const useDefaultBudget = (ctx: INestApplicationContext) => {
+    ctx.get<Config>(CONFIG).RUN_BUDGET_MS = h.config.RUN_BUDGET_MS;
+  };
+  // A failed test must not leave a lock or a failpoint behind for the next one.
+  afterEach(async () => {
+    await h.source.query('ROLLBACK');
+    await restoreMongo();
+  });
+
   test('a blocked PostgreSQL read is cancelled on the server, and the retry succeeds on the same worker', async () => {
-    const { worker } = await h.worker({ RUN_BUDGET_MS: 500 });
+    const { worker, ctx } = await h.worker({ RUN_BUDGET_MS: 500 });
     const id = await operator.run(h.datasetId, batch);
     await lockOrders();
-    const started = Date.now();
-    const tick = worker.tick();
-    await untilBlocked();
-    await tick;
+    // The real budget starts once the read is stuck. Connecting can take longer than 500 ms on a busy machine, and the
+    // budget would then expire before there was anything to cancel.
+    const { withBudget } = budget;
+    let started = 0;
+    const spy = jest.spyOn(budget, 'withBudget').mockImplementation(async (ms, work, controller = new AbortController()) => {
+      const reads = work(controller.signal);
+      await untilBlocked();
+      started = Date.now();
+      return withBudget(ms, () => reads, controller);
+    });
+    await worker.tick();
+    spy.mockRestore();
     const elapsed = Date.now() - started;
     // The lock is still held, so only cancellation can have ended the reader's statement.
     expect(await readerQueries()).toBe(0);
@@ -177,6 +198,7 @@ describe('time budget and cancellation', () => {
     expect(elapsed).toBeLessThan(2000);
     expect(await detail(id)).toMatchObject({ state: 'QUEUED', attemptCount: 1, results: [], errorSummary: 'The run exceeded its time budget' });
     await makeAvailable(id);
+    useDefaultBudget(ctx);
     await worker.tick();
     const done = await detail(id);
     expect(done).toMatchObject({ state: 'COMPLETED', outcome: 'FAIL', attemptCount: 2, errorSummary: null });
@@ -184,7 +206,7 @@ describe('time budget and cancellation', () => {
   });
 
   test('a delayed MongoDB read is abandoned promptly, and the retry succeeds on the same worker', async () => {
-    const { worker } = await h.worker({ RUN_BUDGET_MS: 500 });
+    const { worker, ctx } = await h.worker({ RUN_BUDGET_MS: 500 });
     const id = await operator.run(h.datasetId, batch);
     await delayMongo(4000);
     const started = Date.now();
@@ -194,6 +216,7 @@ describe('time budget and cancellation', () => {
     expect(elapsed).toBeLessThan(2000);
     expect(await detail(id)).toMatchObject({ state: 'QUEUED', results: [] });
     await makeAvailable(id);
+    useDefaultBudget(ctx);
     await worker.tick();
     expect(await detail(id)).toMatchObject({ state: 'COMPLETED', attemptCount: 2 });
   });
@@ -216,14 +239,18 @@ describe('time budget and cancellation', () => {
     const engine = ctx.get(CheckEngine);
     const real = engine.run.bind(engine);
     let delivered = false;
+    let deliver!: () => void;
+    const delivery = new Promise<void>((r) => (deliver = r));
     jest.spyOn(engine, 'run').mockImplementation(async (config, asOf, prior) => {
       const result = await real(config, asOf, prior);
       await sleep(400);
       delivered = true;
+      deliver();
       return result;
     });
     const id = await operator.run(h.datasetId, batch);
     await worker.tick();
+    await delivery;
     await sleep(500);
     expect(delivered).toBe(true);
     expect(await detail(id)).toMatchObject({ state: 'QUEUED', outcome: null, results: [], incidents: [] });
