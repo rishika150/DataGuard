@@ -1,78 +1,120 @@
-# DataGuard
+# DataGuard · Order reconciliation across PostgreSQL and MongoDB
 
-DataGuard compares a business dataset held in two different databases, reports exactly where they disagree, and tracks each problem as an incident until someone resolves it.
+**How can a warehouse feed be 25 rows short when 30 orders are missing?**
 
-The included example compares retail orders in PostgreSQL with a warehouse feed in MongoDB. **All data is synthetic.**
+I built DataGuard to check whether each retail order in PostgreSQL reaches a MongoDB warehouse feed exactly once, with the right amount. It flags discrepancies and gives operators the order IDs they need to investigate.
 
-## What it does
-- Runs eight deterministic checks: connectivity, schema contract, freshness, field validity, duplicate keys, row count, key coverage and amount match.
-- Queues manual and scheduled runs in PostgreSQL, with retries, leases and recovery from worker crashes.
-- Opens an incident for each failed check, with counts and up to 50 affected record ids.
-- Offers a predefined, read-only diagnostic for an incident. It runs once, after an operator approves it.
-- Records runs, approvals and incident changes in an audit log.
+**TypeScript · NestJS · React · PostgreSQL · MongoDB · Docker Compose · GitHub Actions**
 
-| Component | Status |
+[Run locally](#run-locally) · [90-second demo](docs/DEMO.md) · [System design](docs/SYSTEM_DESIGN.md) · [API](docs/API.md) · [Benchmarks](docs/benchmarks/REPORT.md)
+
+![DataGuard overview showing 13 passing checks and four open incidents](docs/screenshots/overview.webp)
+
+*The latest batch passed all 13 checks. Four incidents from an earlier batch are still open.*
+
+## What the row count missed
+
+In the synthetic demo, PostgreSQL holds **10,000 orders** and MongoDB holds **9,975 rows**. A row count alone suggests a shortfall of 25. Comparing order IDs reveals what happened.
+
+| Finding | What the comparison uncovered |
 |---|---|
-| PostgreSQL and MongoDB connectors | Tested against real servers |
-| AI proposals (optional) | OpenAI provider implemented and tested against a local HTTP server. **Not verified with the live service.** Off by default; proposals are then rule-based and labelled that way |
-| Oracle connector | Not implemented; shown as "Not configured" |
-| HTTPS deployment | Rehearsed locally. Not deployed publicly |
+| Missing orders | IDs 1–30 never reached the warehouse. |
+| Duplicate orders | IDs 31–35 each appear twice. Those five extra rows hide part of the loss. |
+| Amount differences | IDs 36–47 exist in both databases, but their amounts differ. |
 
-## Run it locally
-You need Docker with Compose, and Node.js 22.12 or later.
+For each duplicated ID, there are two possible amounts to compare. DataGuard skips those five IDs instead of picking a row arbitrarily. Of the **9,965 orders** with a one-to-one match, **12 have different amounts**.
+
+The run opens four incidents, one each for row count, key coverage, duplicate keys and amount matching. Each incident includes counts and up to 50 affected IDs so an operator can start investigating.
+
+![Four incidents for the affected batch covering duplicate keys, row count, missing IDs and mismatched amounts](docs/screenshots/incidents.webp)
+
+<details>
+<summary>Walk through the app in six screenshots</summary>
+
+#### 1. Sign in as an operator
+
+![DataGuard sign-in page](docs/screenshots/sign-in.webp)
+
+#### 2. Check the two read-only connections
+
+![Sources showing PostgreSQL as the reference and MongoDB as the downstream feed](docs/screenshots/sources.webp)
+
+#### 3. Compare the two demo batches
+
+Both runs completed. The affected batch failed four data checks even though the worker finished successfully.
+
+![Run history showing 13 of 13 checks passing for the healthy batch and 9 of 13 for the affected batch](docs/screenshots/runs.webp)
+
+#### 4. Inspect the healthy run
+
+![Healthy run with 10,000 matching amounts and details of connectivity, schema and freshness checks](docs/screenshots/healthy-run.webp)
+
+#### 5. Review open incidents alongside recent runs
+
+![Overview showing equal row counts for the healthy batch and outstanding incidents from the affected batch](docs/screenshots/reconciliation.webp)
+
+#### 6. Follow the audit trail
+
+![Audit events showing operator requests, system outcomes and incident creation times](docs/screenshots/audit.webp)
+
+</details>
+
+## Run locally
+
+Install Node.js 22.12 or later and Docker with Compose. Start Docker, then run the following from a terminal.
 
 ```sh
+git clone https://github.com/rishika150/DataGuard.git
+cd DataGuard
 npm ci
-npm run setup:env     # writes .env with random passwords; never overwrites an existing file
-npm run stack:up      # builds the image, applies migrations, starts everything
-npm run stack:seed    # loads the two demo batches; safe to repeat
+npm run setup:env
+npm run stack:up
+npm run stack:seed
 ```
 
-Open <http://localhost:8080> and sign in with `SEED_OPERATOR_EMAIL` and `SEED_OPERATOR_PASSWORD` from `.env`. If port 8080 is taken, change both `APP_PORT` and `PUBLIC_ORIGIN` before starting.
+Open [localhost:8080](http://localhost:8080). Sign in with the values of `SEED_OPERATOR_EMAIL` and `SEED_OPERATOR_PASSWORD` from the generated `.env` file. Keep this file private. The demo uses synthetic data and needs no cloud account or AI key.
 
-`docker compose down` stops everything and keeps the data. Adding `-v` deletes it.
+### Try both batches
 
-Then, under **Runs**, start each batch:
+In **Runs**, start `demo-healthy` and then `demo-affected`. Eight types of checks produce 13 results because some checks run separately on each source.
 
-| | `demo-healthy` | `demo-affected` |
-|---|---:|---:|
-| Reference rows | 10,000 | 10,000 |
-| Downstream rows | 10,000 | 9,975 |
-| Missing keys | 0 | 30 |
-| Duplicated keys / excess rows | 0 / 0 | 5 / 5 |
-| Comparable amounts | 10,000 | 9,965 |
-| Amount mismatches | 0 | 12 |
-| Outcome | Pass | Fail, 4 incidents |
+| Batch | Results passed | Missing IDs | Duplicate groups | Amount mismatches | New incidents |
+|---|---:|---:|---:|---:|---:|
+| `demo-healthy` | 13/13 | 0 | 0 | 0 | 0 |
+| `demo-affected` | 9/13 | 30 | 5 | 12 | 4 |
 
-### Roles
-| Role | Can do |
-|---|---|
-| Viewer | Read everything except staff identities and notes |
-| Operator | Also start runs, update incidents, and approve and execute diagnostics |
-| Admin | Also change schedules |
+Open **Incidents** and select **Amount match**. Acknowledge the incident, request a diagnostic, review the proposal and approve it. Execute the read-only diagnostic once, then open **Audit** to see who approved it and when it ran.
 
-`DEMO_MODE=true` adds a password-free, read-only viewer sign-in.
+Run `docker compose down` to stop the stack and keep the data. If port 8080 is busy, update both `APP_PORT` and `PUBLIC_ORIGIN` in `.env` before starting.
 
-## AI proposals
-With `AI_MODE=openai`, a model may suggest which predefined diagnostic to run for an incident. It gets counts and check statuses, never records, credentials or free text. The answer must match a strict schema, cite evidence from the same run and use only figures it was given. An operator must approve it, and it runs once. If the model is unavailable or its answer is rejected, a rule-based proposal is used and the page says why.
+## Architecture
 
-Set `AI_MODEL` and `AI_API_KEY` in `.env` to enable it. Calls are billed by OpenAI and limited per day. Viewers and scheduled runs never call a model.
-
-## Deploy
-`npm run rehearse:https` starts a disposable copy behind a local HTTPS proxy on port 18443. It checks certificates, cookies, both batches, viewer restrictions and persistence, then removes everything. [deploy/README.md](deploy/README.md) describes a single-host deployment, and the [runbook](docs/RUNBOOK.md) covers troubleshooting, backup, restore and rollback.
-
-## Test it
-```sh
-npx playwright install chromium   # once
-npm run verify
+```mermaid
+flowchart LR
+    UI[React dashboard] --> API[NestJS API]
+    API --> DB[(PostgreSQL control database)]
+    DB -->|Claim run| W[Worker]
+    P[(PostgreSQL orders)] -->|Read only| W
+    M[(MongoDB warehouse)] -->|Read only| W
+    W -->|Save results and incidents| DB
 ```
 
-`verify` builds, type-checks, lints, runs the unit, integration and browser suites, and audits production dependencies. It also starts a disposable copy of the full stack on port 18080 to test crash recovery (including a worker killed in the middle of a run), a source outage and persistence across a restart. It removes only the containers and volumes it created. Logs and a summary go to `reports/`. On GitHub Actions the gates run one at a time, and the log lists failed tests by name and line.
+- **Queue and recovery.** The API queues a run and logs the request in a single transaction in a separate PostgreSQL database. A worker claims the job for a limited time. If another worker takes over after a crash, the original worker can no longer publish results.
+- **Consistent comparisons.** The worker converts each source to a common record format. It checks connectivity, schema, freshness, field validity and duplicate keys on each source, then compares row counts, key coverage and amounts across sources.
+- **Incomplete data.** The worker compares batches in memory. If a source exceeds 100,000 rows, DataGuard marks the comparison `INCONCLUSIVE` so a partial read cannot pass.
+- **Access control.** Viewers can inspect results with staff identities and notes hidden. Operators can start runs and investigate incidents. Admins can also manage schedules.
 
-To run parts separately: `npm run test:unit`, `npm run verify:stack`, or `npm run build && npm run test:db:up && npm run test:integration` followed by `npm run test:db:down`.
+### Optional AI assistance
 
-## Benchmark
-`npm run benchmark` times complete runs on the production image, in its own disposable stack. On an Apple M5 laptop, 20 runs per size:
+Diagnostics use rules by default. With `AI_MODE=openai`, a model can recommend one of six predefined diagnostics. It receives structured check results and counts. Raw orders, credentials and the operator’s question stay out of the request.
+
+The API validates the proposal against the run’s evidence. If validation fails or the provider is unavailable, DataGuard records the reason and falls back to rules. Both paths require operator approval. The model cannot write or execute SQL.
+
+The provider integration has been tested with a local HTTP mock. Live OpenAI calls remain unverified and may incur charges if enabled with `AI_MODEL` and `AI_API_KEY`.
+
+## Local performance
+
+One worker processed runs sequentially, with 20 measured runs per batch size. At **100,000 records per source**, the median run took **770 ms** and the 95th percentile was **798 ms**.
 
 | Records per source | Median | P95 |
 |---:|---:|---:|
@@ -80,19 +122,28 @@ To run parts separately: `npm run test:unit`, `npm run verify:stack`, or `npm ru
 | 50,000 | 367 ms | 388 ms |
 | 100,000 | 770 ms | 798 ms |
 
-Each worker was warmed up with 2 runs first, and one worker ran the jobs one at a time. These are local figures, not a prediction for other environments. The [full report](docs/benchmarks/REPORT.md) covers read time, memory, method and hardware.
+These measurements cover local reconciliation runs. They exclude API latency and concurrent traffic. See the [benchmark report](docs/benchmarks/REPORT.md) for the hardware, methodology and memory usage.
 
-## API
-All routes are under `/api/v1` and described in [docs/API.md](docs/API.md) and [`openapi.json`](openapi.json), which is generated from the schemas that validate requests. A running server also returns it to signed-in users at `/api/v1/openapi.json`. Mutations must send an `Origin` header that matches `PUBLIC_ORIGIN`, and `POST /runs` needs an `Idempotency-Key`.
+## Verification
 
-## Layout
-| Path | Contents |
+```sh
+npx playwright install chromium
+npm run verify
+```
+
+[GitHub Actions](https://github.com/rishika150/DataGuard/actions/workflows/ci.yml) runs verification on pushes to `main` and release branches, and on pull requests. Checks cover the build, OpenAPI consistency, production dependency audit, type checking, linting, unit tests, integration tests and browser tests. The stack tests also exercise worker crashes, source outages and persistence across restarts.
+
+| Command | Purpose |
 |---|---|
-| `apps/api` | API, worker, connectors, check engine, setup commands |
-| `apps/web` | React interface |
-| `packages/contracts` | Types, enums and request schemas shared by both |
-| `db/migrations` | Control database schema and grants |
-| `deploy` | HTTPS overlays, rehearsal and release checks |
-| `tests` | Unit, integration and browser suites |
+| `npm run benchmark` | Reproduce the local benchmark in a separate stack. |
+| `npm run rehearse:https` | Exercise the demo behind a local HTTPS proxy with Docker Compose 2.24.4 or later. |
+| `npm run check:release` | Check the saved release evidence against the current commit. |
 
-[System design](docs/SYSTEM_DESIGN.md) covers the architecture, failure behaviour, security boundaries and known limits. [Decisions](docs/DECISIONS.md) records the choices behind it. The [release report](docs/RELEASE_REPORT.md) lists what was verified and what was not. [Demo](docs/DEMO.md) has a 90-second walkthrough.
+## Further reading
+
+- [Engineering decisions](docs/DECISIONS.md) and [system design](docs/SYSTEM_DESIGN.md)
+- [API guide](docs/API.md) and [OpenAPI specification](openapi.json)
+- [Deployment guide](deploy/README.md) and [operations runbook](docs/RUNBOOK.md)
+- [Release report](docs/RELEASE_REPORT.md) with verification scope and known limitations
+
+**Scope.** The demo runs locally with PostgreSQL and MongoDB. The HTTPS setup has been tested locally. There is no public instance or Oracle connector.
