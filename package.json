@@ -17,7 +17,7 @@
     "typecheck": "node scripts/parallel.mjs \"npm run typecheck -w @dataguard/api\" \"npm run typecheck -w @dataguard/web\" \"tsc -p tests/tsconfig.json --noEmit\"",
     "lint": "eslint . --max-warnings 0",
     "test:unit": "node --experimental-vm-modules --disable-warning=ExperimentalWarning node_modules/jest/bin/jest.js --selectProjects unit",
-    "test:integration": "node --experimental-vm-modules --disable-warning=ExperimentalWarning node_modules/jest/bin/jest.js --selectProjects integration --maxWorkers=4",
+    "test:integration": "node --experimental-vm-modules --disable-warning=ExperimentalWarning node_modules/jest/bin/jest.js --selectProjects integration --maxWorkers=${INTEGRATION_WORKERS:-4}",
     "test:e2e": "playwright test",
     "test:db:up": "docker compose -p dataguard-test -f compose.test.yaml up -d --wait",
     "test:db:down": "docker compose -p dataguard-test -f compose.test.yaml down -v",
